@@ -114,5 +114,5 @@ src/
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
-- Palmy zatím nerostou, nejde je kácet a neodrážejí se ve vodě; bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
+- Palmy zatím nerostou a nejde je kácet (ve vodě se odrážejí, kameny zatím ne); bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

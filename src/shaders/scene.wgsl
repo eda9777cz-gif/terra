@@ -746,6 +746,12 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
   if (r.y < 0.003) { r = normalize(vec3f(r.x, 0.003, r.z)); }
   let t = traceTerrain(p, r, 450.0);
   let sk = sky(r, true);
+  var tl = 450.0;
+  if (t > 0.0) { tl = t; }
+  let tp = tracePalms(p, r, tl, false);
+  if (tp.x > 0.0) {
+    return fog(shadePalm(p + r * tp.x, r, tp.y, u32(tp.z)), tp.x, r, sky(r, false));
+  }
   if (t > 0.0) {
     return fog(shadeTerrain(p + r * t, r, 0.0), t, r, sky(r, false));
   }
