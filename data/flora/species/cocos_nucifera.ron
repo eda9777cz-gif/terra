@@ -114,7 +114,7 @@
             width_m: (1.0, 1.6),
             count: 28,
         ),
-        lean_max: 0.45,
+        lean_max: 0.6,
         wind_response: 0.7,
     ),
     life: (
@@ -251,8 +251,8 @@
             bundles_core_per_cm2: 20.0,
             bundles_periphery_per_cm2: 160.0,
             bundle_diam_mm: 0.9,
-            fiber_rgb: (0.0397, 0.0153, 0.006),
-            parenchyma_rgb: (0.5705, 0.3931, 0.1706),
+            fiber_rgb: (0.0331, 0.0116, 0.0049),
+            parenchyma_rgb: (0.5071, 0.233, 0.0732),
             cortex_mm: 15.0,
             dermal_frac: 0.25,
             density_core_kg_m3: 100.0,
@@ -277,7 +277,7 @@
                 (
                     name: "mezokarp – kokosové vlákno",
                     thickness_mm: 35.0,
-                    rgb: (0.3185, 0.1706, 0.0509),
+                    rgb: (0.477, 0.1473, 0.0272),
                     fibrous: true,
                     density_kg_m3: 250.0,
                 ),

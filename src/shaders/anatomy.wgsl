@@ -157,6 +157,7 @@ fn anatomyFruit(p: vec3f, F: Fruit, maturity: f32, seed: f32) -> vec4f {
     if (depth < acc) {
       var col = F.color[i].rgb;
       if (F.layer[i].y > 0.5) {
+        col = mix(vec3f(0.83, 0.75, 0.52), col, maturity);
         col *= 0.7 + 0.55 * anoise2(vec2f((p.x + 0.7 * p.z) * 1500.0, p.y * 40.0), seed + 81.0 + f32(i));
       }
       if (F.layer[i].z > 1200.0 && p.y > b * 0.45) {

@@ -301,6 +301,9 @@ pub fn fruit(fr: &FruitAnatomy, p: [f32; 3], maturity: f32, seed: u32) -> Materi
                 // vlákna podél dlouhé osy: šum protažený v Y
                 // vlákna běží podél dlouhé osy: šum hustý napříč, řídký podél (bez švu atan2)
                 let f = noise2((p[0] + 0.7 * p[2]) * 1500.0, p[1] * 40.0, seed ^ 81 ^ i as u32);
+                // mladý plod má vlákno smetanově bílé, zralý rezavě hnědé (podle fotografií)
+                let young = [0.83, 0.75, 0.52];
+                col = [young[0] + (col[0] - young[0]) * maturity, young[1] + (col[1] - young[1]) * maturity, young[2] + (col[2] - young[2]) * maturity];
                 col = scale(col, 0.7 + 0.55 * f);
             }
             // klíční póry v endokarpu (nejtvrdší tenká vrstva s hustotou > 1200)

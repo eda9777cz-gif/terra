@@ -380,16 +380,17 @@ Deterministické pro stejný terén, data a seed. Na ostrově se seedem 7: ~1 80
 
 ## Porovnání s fotografiemi
 
-Nástroj pro vyhledávání obrázků v této session nefungoval, porovnání je proto zatím proti popisům
-ve zdrojích a obecné znalosti vzhledu. Doplnit při dalším kroku vykreslení:
+Reference: výsledky vyhledávání obrázků (Bing Images, prosinec 2026) pro „coconut palm trunk cross section“,
+„atoll coconut palm grove scaevola beach vegetation“ a „coconut husk shell meat cut in half“. Fotografie
+sloužily jen k porovnání, do projektu se nekopírují.
 
-| druh / prvek | render | rozdíl proti skutečnosti |
-| --- | --- | --- |
-| kokosovník – háje | vysoké štíhlé kmeny 8–13 m s korunou listů 3–5 m, náklon k moři a po větru | v rendereru jen 10 listů v koruně (skutečně 25–35), chybí suché visící listy a trsy ořechů, kmen je na bázi málo rozšířený |
-| kokosovník – řez kmenem | tmavé svazky hustší k obvodu, světlý parenchym uprostřed, tmavší kůra | odpovídá popisu FAO; chybí nažloutlé zbarvení horní části kmene a vlhký lesk čerstvého řezu |
-| kokos – řez | vláknitý mezokarp, tenká tmavá skořápka, bílá dužina, dutina | odpovídá vrstvám ze zdrojů; mezokarp u zralého ořechu by měl být hnědší a vlákna hrubší |
-| *Calophyllum*, *Cordia*, *Casuarina* – řezy | jádro/běl podle popisů, slabé přírůstky, borka s prasklinami | barvy jsou odhad z fotografií; přírůstky by u některých druhů měly být zřetelnější, chybí lesk a textura vláken v podélném řezu |
-| ostatní formy | zatím nevykresleny | – |
+| druh / prvek | co ukazují fotografie | render a provedená úprava | zbývající rozdíl |
+| --- | --- | --- | --- |
+| kokosovník – řez kmenem | celý řez rezavě až oranžovohnědý (oxidace), husté jemné tmavé tečky svazků všude, tmavší úzký okraj, radiální trhliny z vysychání | parenchym změněn ze světle krémové na rezavě hnědou, svazky tmavší; gradient hustoty zůstal podle FAO a Rich 1987 | chybí radiální trhliny z vysychání (závisí na vlhkosti a čase od řezu – patří do fyziky dřeva) a změna barvy čerstvý → oxidovaný řez |
+| kokos – řez | zralý: hrubé rezavě oranžové vlákno, tenká tmavohnědá skořápka, bílá dužina ~1 cm; mladý: zelená slupka a smetanově bílé vlákno | barva vlákna zralého ořechu rezavě oranžová, u mladého se míchá ke smetanové podle zralosti (CPU i WGSL) | vlákna v renderu jemnější než skutečná (chybí jednotlivá hrubá vlákna a volné třásně na řezu) |
+| kokosový háj na pláži | kmeny u pláže silně prohnuté a nakloněné k moři, koruny s 25–35 listy, před palmami souvislá živá stěna keřů *Scaevola* 1–3 m, pod hájem písek s opadem a semenáčky | maximální náklon kokosovníku zvýšen na 0,6; *Scaevola* je v datech nejpočetnější keř keřového pásu (~400 instancí) | renderer kreslí 10 listů na korunu; keře zatím nevykresleny; terén pod hájem je zelený trávník místo písku s opadem (napojit barvu terénu na pokryvnost vegetace a opad) |
+| *Calophyllum*, *Cordia*, *Casuarina* – řezy | (porovnáno s popisy ve zdrojích) | jádro/běl podle popisů, slabé přírůstky, borka s prasklinami | barvy jsou odhad; chybí lesk a textura vláken v podélném řezu |
+| ostatní formy | – | zatím nevykresleny | – |
 
 ## Validace a testy
 
