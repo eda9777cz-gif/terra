@@ -8,7 +8,7 @@ struct PassU {
 
 @vertex
 fn vs_shadow(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
-  let i = vis[ii];
+  let i = vis[ii] & 0x3FFFFFFFu;
   let c0 = vinst[i * 7u];
   let c1 = vinst[i * 7u + 1u];
   let c2 = vinst[i * 7u + 2u];

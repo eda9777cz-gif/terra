@@ -27,7 +27,12 @@ const LOD_DIST: [f32; 2] = [26.0, 95.0];
 pub struct VegU {
     pub vp: [[f32; 4]; 4],
     pub cam: [f32; 4],
+    /// hranice LOD a šířky pásem přechodu (m): x = LOD0→1, y = LOD1→2, z, w = poloviční šířky pásem
+    pub lod: [f32; 4],
 }
+
+/// poloviční šířky pásem plynulého přechodu mezi LOD (m)
+const LOD_BAND: [f32; 2] = [4.0, 12.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -204,7 +209,8 @@ impl VegRenderer {
             idata.push([pat, b.scale_m.max(0.005) / sy.max(0.1), b.depth, b.lichen]);
             let r = (p.height * 0.6).max(p.crown_radius * 1.2) + 1.0 + if palm { 5.0 } else { 0.0 };
             let lc = if palm { Vec3::new(p.lean[0], 0.0, p.lean[1]) * p.height * 0.4 } else { Vec3::ZERO };
-            insts.push(Inst { center: pos + lc + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r, proto });
+            let _ = lc;
+            insts.push(Inst { center: pos + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r + if palm { p.height * 0.5 } else { 0.0 }, proto });
             has_palms |= palm;
         }
         // vyhrazený slot pro tělo hráče: jednotková transformace, bez větru (režim 2), barva kůže a oblečení
@@ -234,7 +240,7 @@ impl VegRenderer {
         let inst_buf = mk("veg instance", bytemuck::cast_slice(&idata), wgpu::BufferUsages::STORAGE);
         let vis_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("veg viditelne"),
-            size: ((insts.len().max(1) * 3 + 4) * 4) as u64,
+            size: ((insts.len().max(1) * 5 + 4) * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -538,12 +544,23 @@ impl VegRenderer {
             }) {
                 continue;
             }
-            let d = (it.center - cam).length() - it.radius * 0.5;
-            let lod = if d < LOD_DIST[0] * self.lod_scale { 0 } else if d < LOD_DIST[1] * self.lod_scale { 1 } else { 2 };
-            lists[it.proto * 3 + lod].push(i as u32);
+            // vzdálenost středu instance (stejný vzorec počítá shader pro prolnutí)
+            let d = (it.center - cam).length();
+            let (d0, d1) = (LOD_DIST[0] * self.lod_scale, LOD_DIST[1] * self.lod_scale);
+            let (b0, b1) = (LOD_BAND[0] * self.lod_scale, LOD_BAND[1] * self.lod_scale);
+            // v pásmu přechodu se instance kreslí v obou sousedních LOD (horní 2 bity = LOD)
+            if d < d0 + b0 {
+                lists[it.proto * 3].push(i as u32);
+            }
+            if d > d0 - b0 && d < d1 + b1 {
+                lists[it.proto * 3 + 1].push(i as u32 | 1 << 30);
+            }
+            if d > d1 - b1 {
+                lists[it.proto * 3 + 2].push(i as u32 | 2 << 30);
+            }
         }
         // jeden buffer: hlavní seznamy, stínové (ostrov), stínové (okolí kamery)
-        let mut vis: Vec<u32> = Vec::with_capacity(self.insts.len() * 3);
+        let mut vis: Vec<u32> = Vec::with_capacity(self.insts.len() * 5);
         let mut ranges: Vec<(usize, usize, u32, u32)> = Vec::new(); // (proto, lod, start, count)
         for p in 0..np {
             for l in 0..3 {
@@ -566,7 +583,15 @@ impl VegRenderer {
         let body_vis = vis.len() as u32;
         vis.push(self.body_slot);
         queue.write_buffer(&self.vis_buf, 0, bytemuck::cast_slice(&vis));
-        queue.write_buffer(&self.veg_u, 0, bytemuck::bytes_of(&VegU { vp: vp.to_cols_array_2d(), cam: [cam.x, cam.y, cam.z, self.lod_scale] }));
+        queue.write_buffer(
+            &self.veg_u,
+            0,
+            bytemuck::bytes_of(&VegU {
+                vp: vp.to_cols_array_2d(),
+                cam: [cam.x, cam.y, cam.z, self.lod_scale],
+                lod: [LOD_DIST[0] * self.lod_scale, LOD_DIST[1] * self.lod_scale, LOD_BAND[0] * self.lod_scale, LOD_BAND[1] * self.lod_scale],
+            }),
+        );
         let palms = if self.palms_geom && self.enabled { 1.0 } else { 0.0 };
         if !sun_up {
             self.cur.p0 = [1.0, 0.0, 0.0, palms];

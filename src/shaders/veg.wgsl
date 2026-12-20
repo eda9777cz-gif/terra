@@ -3,6 +3,7 @@
 struct VegU {
   vp: mat4x4f,
   cam: vec4f,
+  lod: vec4f, // x, y = hranice LOD0→1, LOD1→2; z, w = poloviční šířky pásem přechodu
 };
 @group(2) @binding(0) var<storage, read> vinst: array<vec4f>;
 @group(2) @binding(1) var<storage, read> vis: array<u32>;
@@ -35,6 +36,8 @@ struct VOut {
   @location(8) loc: vec3f,
   @location(9) @interpolate(flat) barkp: vec4f,
   @location(10) across: f32,
+  // rozsah hashe pixelu, který patří této úrovni detailu (prolnutí LOD)
+  @location(11) @interpolate(flat) lodr: vec2f,
 };
 
 // variace, okluze, poloha napříč listem: u listů (mat 1, 2) variace a okluze po 4 bitech
@@ -49,7 +52,9 @@ fn decodeVA(packed: u32) -> vec3f {
 
 @vertex
 fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
-  let i = vis[ii];
+  let raw = vis[ii];
+  let i = raw & 0x3FFFFFFFu;
+  let lodl = raw >> 30u;
   let c0 = vinst[i * 7u];
   let c1 = vinst[i * 7u + 1u];
   let c2 = vinst[i * 7u + 2u];
@@ -92,6 +97,20 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.lp = v.pos + vec3f(f32(i) * 7.31, 0.0, f32(i) * 3.17);
   o.loc = v.pos;
   o.barkp = vinst[i * 7u + 6u];
+  // prolnutí LOD: podíl pixelů pro tuto úroveň podle vzdálenosti středu instance
+  let ctr = vec3f(c0.w, c1.w + e.z * 0.5, c2.w);
+  let dist = length(ctr - vu.cam.xyz);
+  let f01 = smoothstep(vu.lod.x - vu.lod.z, vu.lod.x + vu.lod.z, dist);
+  let f12 = smoothstep(vu.lod.y - vu.lod.w, vu.lod.y + vu.lod.w, dist);
+  if (e.w > 1.5) {
+    o.lodr = vec2f(0.0, 2.0);       // tělo hráče a živočichové: vždy
+  } else if (lodl == 0u) {
+    o.lodr = vec2f(f01, 2.0);
+  } else if (lodl == 1u) {
+    o.lodr = vec2f(f12, f01);
+  } else {
+    o.lodr = vec2f(-1.0, f12);
+  }
   return o;
 }
 
@@ -155,6 +174,9 @@ fn barkPattern(u: f32, v: f32, pat: f32, sc: f32, dp: f32, wp: vec3f) -> vec2f {
 
 @fragment
 fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
+  // prolnutí LOD: hash pixelu proměnný v čase (TAA ho slije do plynulého přechodu)
+  let lh = fract(hash12(floor(in.clip.xy)) + g.world.w * 0.618034);
+  if (lh < in.lodr.x || lh >= in.lodr.y) { discard; }
   var n = normalize(in.n);
   let rd = normalize(in.wp - vu.cam.xyz);
   let leaf = in.mat == 1u || in.mat == 2u;
@@ -332,6 +354,7 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.leaf = vec4f(mix(vec3f(0.06, 0.095, 0.035), vec3f(0.16, 0.14, 0.07), dry), 0.3);
   o.bark = vec4f(0.1, 0.1, 0.1, 0.25);
   o.lp = wp * 3.0;
+  o.lodr = vec2f(-1.0, 2.0);
   return o;
 }
 
@@ -387,5 +410,6 @@ fn vs_creeper(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.lp = wp * 5.0;
   o.loc = v.pos;
   o.barkp = vec4f(2.0, 0.02, 0.1, 0.0);
+  o.lodr = vec2f(-1.0, 2.0);
   return o;
 }
