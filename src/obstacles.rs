@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn kmen_vytlaci_hrace() {
         let mut o = Obstacles::empty();
-        o.trunks.push(Trunk { base: Vec3::new(10.0, 1.0, 5.0), height: 6.0, radius: 0.2, lean: [0.1, 0.0] });
+        o.trunks.push(Trunk { base: Vec3::new(10.0, 1.0, 5.0), height: 6.0, radius: 0.2, lean: [0.1, 0.0], plant: 0 });
         o.grid.entry(key(10.0, 5.0)).or_default().0.push(0);
         // hráč stojí uvnitř kmene ve výšce 2 m (osa je posunutá náklonem o 0,1 m)
         let (p, n, _) = o.collide(Vec3::new(10.1, 3.0, 5.05), 0.3);
