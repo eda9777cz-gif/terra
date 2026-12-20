@@ -13,6 +13,43 @@ use glam::Vec3;
 /// Výška postavy (m) – oči jsou v 0,936 H ≈ 1,685 m.
 pub const HEIGHT: f32 = 1.8;
 
+/// Končetina jako zobecněný válec s anatomickým profilem: poloměr podél segmentu `prof(t)`,
+/// eliptický průřez (poměr `flat` ve směru `side`), hustší prstence pro hladký obrys.
+#[allow(clippy::too_many_arguments)]
+fn limb(m: &mut PlantMesh, a: Vec3, b: Vec3, side: Vec3, flat: f32, prof: &dyn Fn(f32) -> f32, rings: u32, mat: u32) {
+    let d = b - a;
+    let len = d.length();
+    if len < 1e-4 {
+        return;
+    }
+    let dir = d / len;
+    let u = (side - dir * side.dot(dir)).normalize_or_zero();
+    let u = if u.length_squared() < 0.5 { dir.any_orthonormal_vector() } else { u };
+    let v = dir.cross(u);
+    let sides = 12u32;
+    let base = m.verts.len() as u32;
+    for r in 0..=rings {
+        let t = r as f32 / rings as f32;
+        let c = a + d * t;
+        let rad = prof(t);
+        for k in 0..sides {
+            let ang = k as f32 / sides as f32 * std::f32::consts::TAU;
+            let (ca, sa) = (ang.cos(), ang.sin());
+            let off = u * (ca * rad) + v * (sa * rad * flat);
+            let n = (u * (ca / 1.0) + v * (sa / flat.max(0.3))).normalize_or_zero();
+            m.push(c + off, n, (mat) | (128 << 8) | (230 << 16), t);
+        }
+    }
+    for r in 0..rings {
+        for k in 0..sides {
+            let k1 = (k + 1) % sides;
+            let (i0, i1) = (base + r * sides + k, base + r * sides + k1);
+            let (j0, j1) = (i0 + sides, i1 + sides);
+            m.idx.extend_from_slice(&[i0, j0, i1, i1, j0, j1]);
+        }
+    }
+}
+
 /// Dvoukloubová IK: z kořene `a` k cíli `t` se segmenty `l1`, `l2`, koleno/loket směrem k `pole`.
 fn ik2(a: Vec3, t: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
     let d = t - a;
@@ -53,15 +90,16 @@ pub fn build(p: &Player, terrain: &Terrain, held_stone: Option<(Vec3, f32)>, cha
     // pánev a trup: hrudník je plochý (hloubka ~0,22 m, šířka ~0,33 m) -> dva válce vedle sebe;
     // krk ani hlava se nekreslí (kamera je v očích)
     let _ = neck;
+    // trup: eliptický průřez (šířka ~0,34 m, hloubka ~0,2 m), pas užší, hrudník a lopatky širší
+    let waist = pelvis + up_t * 0.14;
+    limb(&mut m, pelvis - Vec3::Y * 0.04, waist, right, 0.62, &|t| 0.16 - 0.015 * t, 4, MAT_CLOTH);
+    limb(&mut m, waist, shoulder_c - up_t * 0.03, right, 0.6, &|t| 0.145 + 0.03 * (t * 1.4).min(1.0) - 0.02 * (t - 0.8).max(0.0) * 5.0, 8, MAT_SKIN);
+    // ramena a horní část hrudníku (zaoblení)
+    blob(&mut m, shoulder_c - up_t * 0.03, Vec3::new(0.155, 0.05, 0.095), MAT_SKIN, 0.5, 0.9, 7);
     for k in [-1.0f32, 1.0] {
-        let o = right * (k * 0.075);
-        m.tube(pelvis - Vec3::Y * 0.05 + o, pelvis + up_t * 0.12 + o, 0.11, 0.105, 10, MAT_CLOTH, 0.4, (0.7, 0.8));
-        m.tube(pelvis + up_t * 0.12 + o, shoulder_c - up_t * 0.06 + o * 1.3, 0.1, 0.105, 10, MAT_SKIN, 0.5, (0.8, 0.9));
-        // zaoblení hrudníku a ramen (uzavře válce shora)
-        blob(&mut m, shoulder_c - up_t * 0.06 + o * 1.3, Vec3::new(0.105, 0.07, 0.105), MAT_SKIN, 0.5, 0.9, 6);
-        blob(&mut m, shoulder_c + right * (k * sw * 0.92) - up_t * 0.03, Vec3::splat(0.06), MAT_SKIN, 0.5, 0.9, 5);
+        blob(&mut m, shoulder_c + right * (k * sw * 0.92) - up_t * 0.03, Vec3::splat(0.058), MAT_SKIN, 0.5, 0.9, 6);
     }
-    blob(&mut m, pelvis - Vec3::Y * 0.05, Vec3::new(0.19, 0.06, 0.12), MAT_CLOTH, 0.4, 0.6, 6);
+    blob(&mut m, pelvis - Vec3::Y * 0.04, Vec3::new(0.16, 0.05, 0.1), MAT_CLOTH, 0.4, 0.6, 6);
     // nohy: chodidla na terénu, švih nohy nad zemí
     let thigh = 0.245 * h;
     let shank = 0.246 * h;
@@ -79,11 +117,27 @@ pub fn build(p: &Player, terrain: &Terrain, held_stone: Option<(Vec3, f32)>, cha
         foot.y = gy + 0.06 + lift;
         let pole = fwd + right * (k * 0.15);
         let (knee, ankle) = ik2(hip, foot, thigh, shank, pole);
-        m.tube(hip, knee, 0.075, 0.055, 10, MAT_CLOTH, 0.4, (0.75, 0.8));
-        m.tube(knee, ankle, 0.05, 0.036, 9, MAT_SKIN, 0.5, (0.8, 0.85));
+        // stehno: široké u kyčle, zužuje se ke koleni; šortky do poloviny stehna
+        let mid_thigh = hip.lerp(knee, 0.55);
+        limb(&mut m, hip, mid_thigh, right, 0.92, &|t| 0.085 - 0.012 * t, 6, MAT_CLOTH);
+        limb(&mut m, mid_thigh, knee, right, 0.9, &|t| 0.066 - 0.016 * t * t, 6, MAT_SKIN);
+        blob(&mut m, knee, Vec3::splat(0.05), MAT_SKIN, 0.5, 0.85, 6);
+        // bérec: lýtko (m. gastrocnemius) nejširší ve ~30 % pod kolenem, štíhlý kotník
+        limb(&mut m, knee, ankle, right, 0.85, &|t| 0.046 + 0.012 * (std::f32::consts::PI * (t / 0.6).min(1.0)).sin() * (1.0 - t) - 0.018 * t, 10, MAT_SKIN);
+        blob(&mut m, ankle, Vec3::new(0.034, 0.03, 0.034), MAT_SKIN, 0.5, 0.8, 5);
         // chodidlo (bosé): pata -> špička po terénu
-        let toe = ankle + fwd * (0.152 * h * 0.8) - Vec3::Y * 0.04;
-        m.tube(ankle - fwd * 0.04 - Vec3::Y * 0.03, toe, 0.04, 0.03, 8, MAT_SKIN, 0.5, (0.7, 0.75));
+        // chodidlo: pata, klenba, nárt a prsty (plochý průřez)
+        let heel = ankle - fwd * 0.045 - Vec3::Y * 0.035;
+        let ball = ankle + fwd * (0.152 * h * 0.62) - Vec3::Y * 0.05;
+        limb(&mut m, heel, ball, Vec3::Y, 0.55, &|t| 0.036 + 0.012 * t, 6, MAT_SKIN);
+        blob(&mut m, heel, Vec3::new(0.033, 0.028, 0.035), MAT_SKIN, 0.5, 0.7, 5);
+        for t in 0..5 {
+            let o = right * (k * (-0.028 + 0.014 * t as f32));
+            let len = [0.045, 0.035, 0.03, 0.026, 0.022][t];
+            let r0 = [0.013, 0.009, 0.008, 0.0075, 0.007][t];
+            let tb = ball + o + fwd * 0.01;
+            limb(&mut m, tb, tb + fwd * len - Vec3::Y * 0.005, Vec3::Y, 0.75, &|tt| r0 * (1.0 - 0.25 * tt), 3, MAT_SKIN);
+        }
     }
     // ruce: rameno -> loket -> zápěstí, v protifázi k nohám; pravá drží kámen
     let ua = 0.186 * h;
@@ -105,8 +159,11 @@ pub fn build(p: &Player, terrain: &Terrain, held_stone: Option<(Vec3, f32)>, cha
         }
         let pole = -fwd * 0.6 - Vec3::Y * 0.3 + right * (k * 0.8);
         let (elbow, wrist) = ik2(sh, target, ua, fa, pole);
-        m.tube(sh, elbow, 0.05, 0.04, 9, MAT_SKIN, 0.5, (0.8, 0.85));
-        m.tube(elbow, wrist, 0.04, 0.03, 9, MAT_SKIN, 0.5, (0.85, 0.9));
+        // paže: deltový sval u ramene, biceps/triceps, loket; předloktí širší u lokte, ploché zápěstí
+        limb(&mut m, sh, elbow, right, 0.9, &|t| 0.052 + 0.008 * (std::f32::consts::PI * t).sin() - 0.014 * t, 8, MAT_SKIN);
+        blob(&mut m, elbow, Vec3::splat(0.037), MAT_SKIN, 0.5, 0.85, 5);
+        let fside = (wrist - elbow).cross(Vec3::Y).normalize_or_zero();
+        limb(&mut m, elbow, wrist, fside, 0.7, &|t| 0.04 + 0.006 * (1.0 - t) * (std::f32::consts::PI * (t / 0.5).min(1.0)).sin() - 0.016 * t, 8, MAT_SKIN);
         // dlaň a prsty (pokrčené kolem kamene, jinak volně)
         let hd = if hand_dir.length_squared() > 0.0 { hand_dir } else { (wrist - elbow).normalize_or_zero() };
         let side = hd.cross(Vec3::Y).normalize_or_zero() * k;
