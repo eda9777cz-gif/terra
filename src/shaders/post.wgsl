@@ -29,7 +29,9 @@ fn fs(in: VSOut) -> @location(0) vec4f {
     let r = 0.004 + 0.05 * sqrt(f32(i) / 16.0);
     let o = vec2f(cos(a) / aspect, sin(a)) * r;
     let s = textureSampleLevel(hist, samp, in.uv + o, 0.0).rgb;
-    glare += max(s - vec3f(La * 40.0), vec3f(0.0)) / (1.0 + r * 120.0);
+    // jen extrémně jasné zdroje (sluneční disk, odlesky): práh absolutní i vůči adaptaci, jinak
+    // by při západu zářila celá obloha a dělala bílé obruby kolem tmavých siluet
+    glare += max(s - vec3f(max(La * 300.0, 15000.0)), vec3f(0.0)) / (1.0 + r * 120.0);
   }
   c += glare * 0.012 * (pupil / 4.0);
 
@@ -69,18 +71,17 @@ fn fs(in: VSOut) -> @location(0) vec4f {
 
   // paobraz: lokálně vybělené čípky reagují slaběji (normováno průměrným vybělením, takže
   // rovnoměrné denní vybělení obraz neztmaví – to řeší adaptace); kanály zvlášť -> doplňkové barvy
-  // rozmazaná mapa (mikropohyby oka): 9 vzorků v okolí ~2 texely sítnice
-  var pl = vec3f(0.0);
+  // rozmazaná mapa (mikropohyby oka): stav vybělení (rgb) i ustálené vybělení aktuálního obrazu (a)
+  var pl = vec4f(0.0);
   let rt = 1.0 / vec2f(textureDimensions(retina));
   for (var k = 0; k < 9; k++) {
     let o = vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0) * rt * 2.0;
-    pl += textureSampleLevel(retina, samp, in.uv + o, 0.0).rgb;
+    pl += textureSampleLevel(retina, samp, in.uv + o, 0.0);
   }
   pl /= 9.0;
-  let pg = clamp(eye[2], 0.0, 0.95);
-  // paobraz jen po silném lokálním vybělení (slunce, odlesky) – běžný kontrast scény ho nevytváří;
-  // projevuje se ztmavením (negativní paobraz), doplňková barva vzniká rozdílem kanálů
-  let excess = max(pl - vec3f(pg), vec3f(0.0));
+  // paobraz = jen přebytek vybělení proti tomu, co vytváří aktuální obraz (při klidném pohledu nula,
+  // takže žádné světlé lemy kolem siluet); projeví se po pohledu do slunce a pohybu očí
+  let excess = max(pl.rgb - vec3f(pl.a), vec3f(0.0));
   c *= vec3f(1.0) - 0.85 * smoothstep(vec3f(0.18), vec3f(0.6), excess);
 
   // skotopické vidění (tyčinky): jas dle Larson et al., modrý posun a ztráta barev

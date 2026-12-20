@@ -30,5 +30,7 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let k = (1.0 + I) / TAU;
   var p = pss + (p0 - pss) * exp(-k * g.misc.x);
   if (fract(g.misc.z * 0.5) > 0.25) { p = pss; }
-  return vec4f(clamp(p, vec3f(0.0), vec3f(0.999)), 1.0);
+  // alfa: ustálené vybělení pro aktuální obraz (jas) – paobraz je jen rozdíl stavu proti němu
+  let il = luminance(m) * area / I0;
+  return vec4f(clamp(p, vec3f(0.0), vec3f(0.999)), il / (1.0 + il));
 }
