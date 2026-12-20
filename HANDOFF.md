@@ -65,6 +65,23 @@ Uživatel zatím neposlal měření výkonu (konzole `vegetace X ms`) – při d
 zblízka), realističtější kůže a tvar těla, palmy (víc listů, suché listy), výroba nástrojů, další fauna,
 sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (Hi-Z).
 
+**Stav 20. 12. 2026 večer (19:30–20:10, požadavky uživatele z 19:12, 19:22, 19:27):**
+- Světlo: trasované GI terénu (`giIrradiance` ve scene.wgsl: 3–5 kosinových paprsků výškovou mapou, obloha
+  z LUT, zakrytí korun ze stínové mapy, TAA zprůměruje), PCSS polostín stínů vegetace (`shadowPcss`), bloom
+  pyramida (`shaders/bloom.wgsl`), odlesky optiky (šestiúhelníky clony v post.wgsl).
+- Zvuk: `src/audio.rs` (cpal) – příboj synchronní s fází vln (`surf_phase` = waterH), bubliny (Minnaert),
+  vítr, listí, nárazy při kácení. `--wav out.wav --cam x,y,z,0,0` vykreslí 20 s offline.
+- Příboj: `src/surf.rs` – mělká voda 256² po 10 cm kolem hráče (virtuální trubky, vlákna), pěna, mokrost,
+  sediment → eroze/usazení do `sand.rs`; GPU textura RGBA32F (group1 binding 6/7), `waterH` v pásmu
+  příboje bere hladinu ze simulace, tenký film se kreslí v `shadeTerrain`. Ladění: `TERRA_NO_SURF=1`,
+  `TERRA_SURF_DEBUG=1` (uloží /tmp/surf_debug.png). Inspirace: Olivier St-Laurent („The Most Realistic Game“,
+  YouTube) – vše na GPU, písek unášený vlnami, stopy za kameny, krátery, zakalená voda.
+- Kácení: `src/felling.rs` – úder kamenem u kmene (LMB), pád jako tuhá tyč, `VegRenderer::set_plant_rotation`.
+  Náhled: `TERRA_FELL=1 ... --shot`.
+**Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
+(CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
+po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.
+
 **Závazná vize uživatele je v `docs/VIZE.md`** – přečti ji. Stav vegetace: stromy a keře se kreslí jako skutečná geometrie z růstu (`src/eco/shape.rs`, `src/veg.rs`,
 `docs/flora.md` → Vykreslení vegetace). SDF tvary (`tracePlants`, klávesa V) jsou jen starý ladicí náhled –
 uživatel je odmítl jako „plastelínu“. Výkon geometrie na RTX 3060 je třeba změřit (konzole vypisuje
