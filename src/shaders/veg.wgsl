@@ -282,7 +282,8 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
       n = normalize(abs(det) * n - grad);
     }
     let base = select(in.bark.rgb, in.bark.rgb * vec3f(1.3, 1.2, 1.05), in.mat == 3u);
-    albedo = base * 0.65 * bp.x * (1.0 - 0.75 * bp.y) * (0.9 + 0.2 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
+    // albedo kůry ~0,15–0,35 (dřív dvojí ztmavení dávalo skoro černé kmeny); brázdy tmavší o polovinu
+    albedo = base * 1.1 * bp.x * (1.0 - 0.5 * bp.y) * (0.9 + 0.2 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
     // lišejník: skvrny na návětrné/stinné straně podle vlhkosti
     let lich = smoothstep(0.6, 0.72, fbm3(in.wp * 2.5, 3)) * in.barkp.w * (1.0 - bp.y);
     albedo = mix(albedo, vec3f(0.40, 0.43, 0.34), lich);
