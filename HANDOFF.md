@@ -43,24 +43,38 @@ Ověřeno jen na softwarovém Vulkanu (lavapipe), **na RTX 3060 se ještě nemě
 Známá omezení jsou na konci README (oceán není FFT, atmosféra bez LUT, softwarové trasování,
 bez objektů, zvuku a interakcí).
 
-## Tvůj úkol: dokončit F0 a projít branou, pak F1
+## Tvůj úkol – pořadí priorit
 
-Brána F0: ostrov v 1080p na stabilních 60 fps na RTX 3060. Postup:
+### 1. PRVNÍ ÚKOL: flóra tropického ostrova (rešerše + implementace)
 
-1. Spusť projekt a změř výkon na cílovém HW (požádej mě o „GPU … ms“ z titulku okna, pokud nemůžeš
-   spustit sám). Časy jednotlivých průchodů se vypisují do konzole každé 3 s; podle nich optimalizuj
-   nejdražší průchod (na softwarovém rendereru je to scéna, ~75 % času).
-2. Dodělej zbytek F0 podle návrhu:
-   - Oceán: druhá a třetí kaskáda, horizontální posun (choppy waves), pěna z Jacobiánu.
-   - Zbývající atmosférické LUT (Hillaire 2020: transmitance, multiple scattering, aerial perspective;
-     sky-view už je hotová).
-   - Pipeline cache shaderů.
-   - Rozdělení do workspace crate (`terra-core`, `terra-render`, `terra-atmo`, `terra-water`,
-     `terra-gen`, `terra-demo` …) podle sekce Architektura.
-3. Pak F1 (demo Ostrov): hybridní path tracer s ray query (`wgpu` `Features::EXPERIMENTAL_RAY_QUERY`,
-   se softwarovou BVH jako zálohou), ReSTIR DI + radiance cache pro GI, růstový model palem
-   (palmy už se vykreslují jako SDF v `scene.wgsl`, převést je na geometrii v BLAS/TLAS), keře, tuhá tělesa (`rapier3d` jako start), kácení palmy a štípání dřeva, oheň (fluidní simulace jako zdroj světla), modální
-   syntéza zvuku z FEM analýzy objektů + HRTF, pak ray-traced šíření zvuku.
+Začni tímto úkolem, ještě před čímkoliv jiným. Kompletní zadání je v **`docs/PROMPT_VEGETACE.md`**.
+Přečti si ho celé a postupuj podle něj:
+
+1. Rešerše vegetace tropických ostrovů po zónách (30–60 druhů, citované zdroje, odhady označené).
+2. Datový formát v RON v `data/flora/` (druhy, zóny, biom, parametry procedurálních forem, **anatomie**).
+3. Fotorealistický vzhled zvenku i zevnitř: vnitřní stavba jako objemový procedurální materiál
+   (letokruhy a běl/jádro u stromů, cévní svazky u palem, kokos s vlákny, skořápkou a dužinou).
+4. Modul `src/eco/` (načítání, validace, `place_vegetation`, `anatomy.rs`), náhrada `gen::place_palms`,
+   testy, dokumentace `docs/flora.md`, porovnání renderů s fotografiemi.
+
+Hotovo je, až: `cargo test` projde, ostrov se generuje z dat druhů, palmy se dál vykreslují, ostatní formy
+jsou rozmístěné a zalogované s plánem vykreslení, a vše je pushnuté do `main`.
+
+### 2. Brána F0: 60 fps na RTX 3060
+
+1. Požádej uživatele o řádek z konzole s časy průchodů (`GPU … | ocean … | obloha … | scena … | TAA … |
+   vystup …`) a optimalizuj nejdražší průchod (na softwarovém rendereru je to scéna, ~80 % času).
+2. Zbytek F0 z návrhu: zbývající atmosférické LUT (transmitance, multiple scattering, aerial perspective),
+   druhá a třetí kaskáda oceánu + horizontální posun vln, pipeline cache shaderů, rozdělení do workspace
+   crate (`terra-core`, `terra-render`, `terra-atmo`, `terra-water`, `terra-gen`, `terra-eco`, `terra-demo`).
+
+### 3. F1: demo Ostrov
+
+Vykreslení všech forem vegetace (SDF podle formy, pak BLAS/TLAS), hybridní path tracer s ray query
+(`Features::EXPERIMENTAL_RAY_QUERY`, softwarová BVH jako záloha), ReSTIR DI + radiance cache, růst rostlin
+v čase napojený na půdní model a roční období, kolize kamenů mezi sebou a s palmami (`rapier3d`), kácení
+palmy kamenem s odhalením anatomie v řezu, štípání dřeva, oheň jako fluidní simulace a zdroj světla,
+procedurální zvuk (modální syntéza z FEM, bubliny ve vodě, vítr v listech) a ray-traced šíření zvuku.
 
 ## Pravidla práce
 
