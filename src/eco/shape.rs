@@ -869,7 +869,7 @@ fn stilt_roots(m: &mut PlantMesh, forms: &FormsFile, rng: &mut Rng, height: f32,
 
 /// Prototyp trsu trávy v jednotkové velikosti (výška 1 m, poloměr trsu ~0,1 m): `blades` stébel
 /// s prohnutím a zúžením ke špičce. Shader trs zmenší podle druhu a pokryvu a ohne ve větru.
-pub fn grass_tuft(blades: u32, seed: u64) -> PlantMesh {
+pub fn grass_tuft(blades: u32, seed: u64, width: f32, segs: u32) -> PlantMesh {
     let mut rng = Rng::new(seed);
     let mut m = PlantMesh { height: 1.0, radius: 0.15, ..Default::default() };
     for _ in 0..blades {
@@ -880,7 +880,7 @@ pub fn grass_tuft(blades: u32, seed: u64) -> PlantMesh {
         let dir = (Vec3::Y + Vec3::new(a.cos(), 0.0, a.sin()) * lean).normalize();
         let up = Vec3::new(a.cos(), 0.0, a.sin()).cross(Vec3::Y).normalize_or_zero();
         let len = 0.55 + 0.45 * rng.f();
-        m.leaf(LeafKind::Linear, base, dir, up, len, 0.012, 0.25 + 0.3 * rng.f(), 0.3, 3, MAT_LEAF, rng.f(), 0.55 + 0.45 * rng.f());
+        m.leaf(LeafKind::Linear, base, dir, up, len, width * (0.7 + 0.6 * rng.f()), 0.25 + 0.3 * rng.f(), 0.3, segs, MAT_LEAF, rng.f(), 0.55 + 0.45 * rng.f());
     }
     m
 }

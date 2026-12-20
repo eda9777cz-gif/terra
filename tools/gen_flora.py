@@ -383,10 +383,10 @@ sp("ipomoea_pes_caprae", "Ipomoea pes-caprae", "povíjnice kozí noha", "Beach m
                 rootan("kůlový", 3.0, R(0.75, 0.68, 0.55), "tlustý dužnatý kořen až 3 m dlouhý a 5 cm silný (zdroj)"),
                 notes="výběžky až ~30 m, zakořeňují v uzlinách (zdroj)"))
 sp("lepturus_repens", "Lepturus repens", "lepturus plazivý", "Stalky grass", "Poaceae", "Grass", "indopacifik",
-   ["pionyri", "pobrezni_les", "skaly"], key=True, srcs=("utp", "nzpcn", "ausgrass", "powo"),
+   ["pionyri", "pobrezni_les", "vnitrozemi", "skaly"], key=True, srcs=("utp", "nzpcn", "ausgrass", "thaman2015", "powo"),
    meas={"form.height_m": (0.15, 0.4), "form.max_height_m": 0.4, "form.crown_radius_m": (0.5, 1.0),
-         "habitat.substrates": ["Sand", "CoralRubble", "Rock"], "habitat.tide_dist_m": (0.0, 150.0)},
-   est={"habitat.elevation_m": (0.5, 8.0), "habitat.salt_spray": 0.8, "habitat.min_rel_light": 0.35, "distribution.density_per_100m2": 120.0,
+         "habitat.substrates": ["Sand", "CoralRubble", "Rock", "Loam"]},
+   est={"habitat.elevation_m": (0.5, 30.0), "habitat.tide_dist_m": (0.0, 600.0), "habitat.soil_moisture": (0.05, 0.9), "habitat.salt_spray": 0.8, "habitat.min_rel_light": 0.3, "distribution.density_per_100m2": 120.0,
         "appearance.leaf_rgb": (R(0.08, 0.11, 0.06), R(0.14, 0.17, 0.1))},
    anatomy=anat(herb(1.5, R(0.4, 0.42, 0.3)), leafan(0.3, "souběžná", "listová pochva", 0.3), rootan("svazčité s výběžky", 0.3, R(0.7, 0.65, 0.5), "svazčité kořeny z uzlin výběžků")))
 sp("sesuvium_portulacastrum", "Sesuvium portulacastrum", "sesuvium šruchovité", "Sea purslane", "Aizoaceae", "Creeper", "pantropicky",
@@ -416,9 +416,18 @@ sp("cassytha_filiformis", "Cassytha filiformis", "kasyta vláknitá", "Love vine
         "distribution.grows_under": [], "distribution.relations": "bezlistý parazit (haustoria) na Scaevola, Heliotropium a Suriana"},
    anatomy=anat(herb(1.2, R(0.45, 0.45, 0.12)), leafan(0.0, "bez listů", "není", 0.0), rootan("haustoria", 0.0, R(0.5, 0.5, 0.2), "po uchycení na hostiteli kořeny odumírají")))
 sp("fimbristylis_cymosa", "Fimbristylis cymosa", "fimbristylis vrcholičnatá", "Button sedge", "Cyperaceae", "Sedge", "pantropicky",
-   ["pionyri", "skaly", "mokrad"], srcs=("usgs_strand", "powo"),
-   est={"habitat.elevation_m": (0.4, 6.0), "habitat.salt_spray": 0.8, "form.height_m": (0.1, 0.35)},
+   ["pionyri", "skaly", "mokrad", "pobrezni_les", "vnitrozemi"], srcs=("usgs_strand", "thaman2015", "powo"),
+   est={"habitat.elevation_m": (0.4, 30.0), "habitat.tide_dist_m": (0.0, 600.0), "habitat.soil_moisture": (0.05, 0.95), "habitat.substrates": ["Sand", "CoralRubble", "Rock", "Loam"], "habitat.salt_spray": 0.8, "form.height_m": (0.1, 0.35)},
    anatomy=anat(herb(1.5, R(0.4, 0.42, 0.25)), leafan(0.4, "souběžná", "listová pochva", 0.3), rootan("svazčité", 0.2, R(0.6, 0.5, 0.35), "hustý trs svazčitých kořenů")))
+sp("stenotaphrum_micranthum", "Stenotaphrum micranthum", "stenotafrum drobnoklasé", "Pacific buffalo grass", "Poaceae", "Grass", "indopacifik",
+   ["pobrezni_les", "vnitrozemi"], key=False, srcs=("thaman2015", "vandervelde2003", "powo"),
+   est={"form.height_m": (0.08, 0.3), "form.max_height_m": 0.35, "form.leaf.length_m": (0.03, 0.1), "form.leaf.width_m": (0.003, 0.007),
+        "habitat.elevation_m": (0.8, 40.0), "habitat.tide_dist_m": (8.0, 2000.0), "habitat.soil_moisture": (0.15, 0.95), "habitat.min_rel_light": 0.12,
+        "habitat.salt_spray": 0.55, "habitat.substrates": ["Sand", "Loam", "CoralRubble"], "distribution.density_per_100m2": 300.0,
+        "appearance.leaf_rgb": (R(0.06, 0.12, 0.035), R(0.1, 0.17, 0.05)),
+        "distribution.relations": "plazivá stínomilná tráva kokosových hájů a lesních okrajů atolů; tvoří souvislé drny"},
+   reason={"distribution.relations": "výskyt v kokosových hájích a pod korunami podle flór atolů (thaman2015, vandervelde2003); rozměry odhad"},
+   anatomy=anat(herb(1.8, R(0.4, 0.45, 0.28)), leafan(0.25, "souběžná", "listová pochva", 0.3), rootan("výběžky", 0.25, R(0.7, 0.62, 0.48), "plazivé výběžky zakořeňující v uzlinách")))
 sp("sporobolus_virginicus", "Sporobolus virginicus", "sporobolus virginský", "Seashore dropseed", "Poaceae", "Grass", "pantropicky",
    ["pionyri", "mokrad"], srcs=("ausgrass", "powo"),
    est={"habitat.elevation_m": (0.2, 3.0), "habitat.soil_salinity_max_ppt": 30.0, "habitat.salt_spray": 0.9, "form.height_m": (0.1, 0.4)},
@@ -982,7 +991,7 @@ ABUND = {
     "hernandia_nymphaeifolia": 0.25, "pisonia_grandis": 0.8, "morinda_citrifolia": 0.6, "artocarpus_altilis": 0.3, "ochrosia_oppositifolia": 0.3,
     "premna_serratifolia": 0.4, "ficus_tinctoria": 0.3, "rhizophora_mucronata": 1.0, "bruguiera_gymnorrhiza": 0.6, "avicennia_marina": 0.7,
     "lumnitzera_racemosa": 0.3, "ipomoea_pes_caprae": 1.0, "lepturus_repens": 1.0, "sesuvium_portulacastrum": 0.6, "vigna_marina": 0.5,
-    "canavalia_rosea": 0.4, "cassytha_filiformis": 0.4, "fimbristylis_cymosa": 0.6, "sporobolus_virginicus": 0.4, "thuarea_involuta": 0.5,
+    "canavalia_rosea": 0.4, "cassytha_filiformis": 0.4, "fimbristylis_cymosa": 0.7, "sporobolus_virginicus": 0.4, "stenotaphrum_micranthum": 0.9, "thuarea_involuta": 0.5,
     "spinifex_littoreus": 0.5, "thalassia_hemprichii": 1.0, "halodule_uninervis": 0.7, "syringodium_isoetifolium": 0.5, "enhalus_acoroides": 0.4,
     "halimeda_opuntia": 0.5, "cyrtosperma_merkusii": 0.6, "acrostichum_aureum": 0.6, "portulaca_lutea": 0.5,
 }

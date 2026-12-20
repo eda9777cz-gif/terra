@@ -9,6 +9,7 @@
     region: "pantropicky",
     sources: [
         (key: "usgs_strand", cite: "USGS NVCS: havajské pobřežní mokřady a pobřežní pás (Sesuvium, Fimbristylis cymosa, Ipomoea pes-caprae, Vigna marina; porost pod 0,25 m).", url: "https://www1.usgs.gov/csas/nvcs/unitDetails/860836"),
+        (key: "thaman2015", cite: "Thaman R. R., Tye A. (2015): Flora of Kiritimati (Christmas) Atoll. Atoll Research Bulletin 608 (typy vegetace: Pisonia, Tournefortia, Scaevola, Suriana).", url: "https://repository.usp.ac.fj/id/eprint/8755/"),
         (key: "powo", cite: "Plants of the World Online, Royal Botanic Gardens Kew – taxonomie a areál.", url: "https://powo.science.kew.org/"),
         (key: "feret2017", cite: "Féret J.-B., Gitelson A. A., Noble S. D., Jacquemoud S. (2017): PROSPECT-D. Remote Sensing of Environment 193: 204–215 (typické rozsahy N, Cab, Car, Cw, Cm).", url: ""),
     ],
@@ -74,12 +75,12 @@
         (field: "appearance.bark", odhad: true, reason: "výchozí vzor kůry (podélné brázdy), druh nemá ověřený popis kůry"),
     ],
     habitat: (
-        elevation_m: (0.4, 6.0),
-        tide_dist_m: (5.0, 400.0),
+        elevation_m: (0.4, 30.0),
+        tide_dist_m: (0.0, 600.0),
         salt_spray: 0.8,
         soil_salinity_max_ppt: 8.0,
-        substrates: [Sand, Loam],
-        soil_moisture: (0.2, 0.7),
+        substrates: [Sand, CoralRubble, Rock, Loam],
+        soil_moisture: (0.05, 0.95),
         min_rel_light: 0.3,
         wind_tolerance: 0.6,
         ph: (5.5, 8.0),
@@ -93,7 +94,7 @@
         max_slope: 0.6,
     ),
     distribution: (
-        zones: ["pionyri", "skaly", "mokrad"],
+        zones: ["pionyri", "skaly", "mokrad", "pobrezni_les", "vnitrozemi"],
         density_per_100m2: 200.0,
         min_spacing_m: 0.1,
         cluster_radius_m: 10.0,

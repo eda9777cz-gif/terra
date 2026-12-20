@@ -94,6 +94,7 @@ pub struct VegRenderer {
     body_ibuf: wgpu::Buffer,
     grass_pipe: wgpu::RenderPipeline,
     grass_part: Part,
+    grass_far_part: Part,
     creeper_pipe: wgpu::RenderPipeline,
     creeper_part: Part,
     /// zobrazovat stébla trávy kolem kamery
@@ -158,10 +159,15 @@ impl VegRenderer {
             }
         }
         // trs trávy (sdílený prototyp pro všechna stébla kolem kamery)
-        let tuft = shape::grass_tuft(9, 77);
+        // blízký trs: 13 stébel, 3 segmenty; vzdálený: 6 širších stébel, 2 segmenty (stejná plocha listů)
+        let tuft = shape::grass_tuft(13, 77, 0.011, 3);
         let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&tuft.verts);
         idx.extend_from_slice(&tuft.idx);
+        let tuft_far = shape::grass_tuft(6, 78, 0.024, 2);
+        let grass_far_part = Part { index_start: idx.len() as u32, index_count: tuft_far.idx.len() as u32, base_vertex: verts.len() as i32 };
+        verts.extend_from_slice(&tuft_far.verts);
+        idx.extend_from_slice(&tuft_far.idx);
         let patch = shape::creeper_patch(91);
         let creeper_part = Part { index_start: idx.len() as u32, index_count: patch.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&patch.verts);
@@ -438,6 +444,7 @@ impl VegRenderer {
             body_ibuf,
             grass_pipe,
             grass_part,
+            grass_far_part,
             creeper_pipe,
             creeper_part,
             grass: true,
@@ -693,8 +700,8 @@ impl VegRenderer {
         }
         // stébla trávy kolem kamery
         if self.grass && self.enabled {
-            const NN: u32 = 96;
-            const FN: u32 = 112;
+            const NN: u32 = 128;
+            const FN: u32 = 144;
             rp.set_pipeline(&self.grass_pipe);
             rp.set_bind_group(0, g0, &[]);
             rp.set_bind_group(1, g1_veg, &[]);
@@ -702,7 +709,9 @@ impl VegRenderer {
             rp.set_vertex_buffer(0, self.vbuf.slice(..));
             rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             let gp = &self.grass_part;
-            rp.draw_indexed(gp.index_start..gp.index_start + gp.index_count, gp.base_vertex, 0..NN * NN + FN * FN);
+            rp.draw_indexed(gp.index_start..gp.index_start + gp.index_count, gp.base_vertex, 0..NN * NN);
+            let gf = &self.grass_far_part;
+            rp.draw_indexed(gf.index_start..gf.index_start + gf.index_count, gf.base_vertex, NN * NN..NN * NN + FN * FN);
             // plazivky na písku kolem kamery (do ~25 m)
             const CN: u32 = 72;
             rp.set_pipeline(&self.creeper_pipe);

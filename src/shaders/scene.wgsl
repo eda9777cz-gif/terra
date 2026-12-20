@@ -1066,7 +1066,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let nG = fbm2(p.xz * 0.45, 4) + fine;
   let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope);
   // trávy atolů (Lepturus, Sporobolus) jsou šedozelené, místy suché
-  let grass = mix(vec3f(0.13, 0.17, 0.08), vec3f(0.27, 0.27, 0.15), fbm2(p.xz * 0.5, 2)) * (0.8 + 0.35 * noise2(p.xz * 40.0));
+  let grass = mix(vec3f(0.07, 0.12, 0.035), vec3f(0.17, 0.19, 0.08), fbm2(p.xz * 0.5, 2)) * (0.8 + 0.35 * noise2(p.xz * 40.0));
   // plazivky (Ipomoea, Vigna) – trsy listů na písku
   let nC = fbm2(p.xz * 1.1 + 7.0, 3) + fine;
   let creepAmt = smoothstep(1.0 - gc.g - 0.05, 1.0 - gc.g + 0.05, nC * 1.15 - 0.05);

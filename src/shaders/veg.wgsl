@@ -284,12 +284,13 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
 }
 
 // ---------------------------------------------------------------- stébla trávy kolem kamery
-// Trsy na mřížce ukotvené ve světě: blízko hustě (buňka 0,35 m do ~34 m), dál řídce (0,9 m do ~100 m).
+// Trsy na mřížce ukotvené ve světě: blízko hustě (buňka 0,25 m do ~16 m, 13 stébel), dál řidčeji
+// (0,7 m do ~50 m, 6 širších stébel).
 // Hustota = pokryv trav z eco::Vegetation::ground_map (kanál r), výška z terénu.
-const GRASS_NN: u32 = 96u;
-const GRASS_NS: f32 = 0.35;
-const GRASS_FN: u32 = 112u;
-const GRASS_FS: f32 = 0.9;
+const GRASS_NN: u32 = 128u;
+const GRASS_NS: f32 = 0.25;
+const GRASS_FN: u32 = 144u;
+const GRASS_FS: f32 = 0.7;
 
 @vertex
 fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
@@ -325,8 +326,8 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     o.clip = vec4f(4.0, 4.0, 0.5, 1.0); // mimo obraz -> trojúhelník se zahodí
     return o;
   }
-  let hgt = (0.16 + 0.26 * h1) * (0.65 + 0.35 * gc.r);
-  let sxz = select(1.0, 2.3, far);
+  let hgt = (0.2 + 0.32 * h1) * (0.6 + 0.4 * gc.r);
+  let sxz = select(1.0, 1.6, far);
   let rot = h2 * 6.2832;
   let cr = cos(rot);
   let sr = sin(rot);
@@ -351,7 +352,7 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.t = tl;
   // Lepturus / Sporobolus: šedozelené, místy suché stébla
   let dry = smoothstep(0.55, 0.9, hash12(cell * 3.3 + 7.0));
-  o.leaf = vec4f(mix(vec3f(0.06, 0.095, 0.035), vec3f(0.16, 0.14, 0.07), dry), 0.3);
+  o.leaf = vec4f(mix(vec3f(0.05, 0.1, 0.025), vec3f(0.15, 0.13, 0.06), dry * 0.7), 0.3);
   o.bark = vec4f(0.1, 0.1, 0.1, 0.25);
   o.lp = wp * 3.0;
   o.lodr = vec2f(-1.0, 2.0);

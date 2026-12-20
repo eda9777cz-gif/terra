@@ -86,7 +86,12 @@
         ),
         (
             species: "fimbristylis_cymosa",
-            abundance: 0.6,
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "stenotaphrum_micranthum",
+            abundance: 0.9,
             zones: [],
         ),
         (
