@@ -34,7 +34,8 @@ pub struct Breaker {
     pub size: f32,
 }
 
-/// krátké zvuky nárazů (kácení): 0 = úder do dřeva, 1 = praskání a lom, 2 = dopad stromu
+/// krátké zvuky nárazů: 0 = úder do dřeva, 1 = praskání a lom, 2 = dopad stromu,
+/// 3 = krok po suchém písku, 4 = krok po vlhkém písku, 5 = krok ve vodě, 6 = krok v trávě/listí
 #[derive(Clone, Copy, Default)]
 pub struct Impact {
     pub kind: u8,
@@ -207,7 +208,11 @@ impl Synth {
             let modes = match ev.kind {
                 0 => [(210.0 * j(r), 38.0, 1.0), (520.0 * j(r), 55.0, 0.6), (930.0 * j(r), 80.0, 0.35), (1650.0 * j(r), 120.0, 0.2)],
                 1 => [(95.0 * j(r), 6.0, 0.25), (240.0 * j(r), 12.0, 0.2), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
-                _ => [(52.0 * j(r), 7.0, 1.4), (85.0 * j(r), 10.0, 0.8), (160.0 * j(r), 18.0, 0.4), (0.0, 1.0, 0.0)],
+                2 => [(52.0 * j(r), 7.0, 1.4), (85.0 * j(r), 10.0, 0.8), (160.0 * j(r), 18.0, 0.4), (0.0, 1.0, 0.0)],
+                // krok: tlumený dopad paty na podložku (nízký buch, v písku silně tlumený)
+                3 | 6 => [(70.0 * j(r), 45.0, 0.35), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
+                4 => [(85.0 * j(r), 30.0, 0.5), (190.0 * j(r), 60.0, 0.15), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
+                _ => [(60.0 * j(r), 20.0, 0.3), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
             };
             if let Some(k) = self.knocks.iter_mut().find(|k| !k.active) {
                 *k = Knock { t: 0.0, delay: ev.delay, ev, modes, active: true, ..Default::default() };
@@ -329,12 +334,34 @@ impl Synth {
                         k.nf.bp(imp + n * 0.05, 1400.0, 1.2) * if t < 1.6 { 1.0 } else { (-(t - 1.6) / 0.2).exp() }
                     }
                     // šustění a lámání větví koruny při dopadu
-                    _ => k.nf.bp(n, 2600.0, 0.6) * 0.6 * (t / 0.02).min(1.0) * (-t / 0.7).exp(),
+                    2 => k.nf.bp(n, 2600.0, 0.6) * 0.6 * (t / 0.02).min(1.0) * (-t / 0.7).exp(),
+                    // suchý písek: drcení a tření zrn – hustá zrnitá řada drobných cvaknutí (2–5 kHz),
+                    // jak se chodidlo boří a zrna se po sobě posouvají (~0,2 s)
+                    3 => {
+                        let env = (t / 0.015).min(1.0) * (-t / 0.09).exp();
+                        let g = if self.rng.uni() < 0.35 { self.rng.next() * 2.0 } else { 0.0 };
+                        k.nf.bp(g + n * 0.3, 3200.0, 0.9) * env * 0.9
+                    }
+                    // vlhký písek: soudržný, tupé „plácnutí“ a mlasknutí vody v pórech (nižší pásmo)
+                    4 => {
+                        let env = (t / 0.008).min(1.0) * (-t / 0.06).exp();
+                        k.nf.bp(n, 900.0, 0.7) * env * 0.8
+                    }
+                    // voda: šplouchnutí (široké pásmo) a doznívající bubliny
+                    5 => {
+                        let env = (t / 0.01).min(1.0) * (-t / 0.18).exp();
+                        k.nf.bp(n, 1600.0, 0.5) * env * 1.1
+                    }
+                    // tráva a opad: šustot listů
+                    _ => {
+                        let env = (t / 0.02).min(1.0) * (-t / 0.12).exp();
+                        k.nf.bp(n, 4200.0, 0.6) * env * 0.5
+                    }
                 };
                 let y = k.lp.run(y, 9000.0) * k.ev.gain;
                 l += y * (0.5 - 0.5 * k.ev.pan).sqrt() * 1.414;
                 r += y * (0.5 + 0.5 * k.ev.pan).sqrt() * 1.414;
-                if t > 3.0 {
+                if t > if k.ev.kind >= 3 { 0.8 } else { 3.0 } {
                     k.active = false;
                 }
             }
@@ -623,4 +650,25 @@ pub fn render_wav(path: &str, secs: f32, terrain: &crate::gen::Terrain, pos: gla
     }
     std::fs::write(path, f).unwrap();
     println!("zvuk ulozen {path}: {secs} s, {evn} vln, {} bodu pobrezi", lis.shore.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kroky_a_naraz_zni_a_jsou_konecne() {
+        for kind in 0..7u8 {
+            let mut s = Synth::new();
+            let mut p = Params { master: 1.0, ..Default::default() };
+            p.impacts.push(Impact { kind, gain: 0.6, pan: 0.0, delay: 0.0 });
+            s.update(&mut p);
+            let mut buf = vec![0.0f32; 48000];
+            s.render(&mut buf);
+            let e: f32 = buf.iter().map(|x| x * x).sum();
+            assert!(buf.iter().all(|x| x.is_finite()), "druh {kind}");
+            assert!(e > 1e-4, "druh {kind} je ticho ({e})");
+            assert!(buf.iter().all(|x| x.abs() <= 1.0));
+        }
+    }
 }

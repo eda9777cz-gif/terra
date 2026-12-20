@@ -379,6 +379,25 @@ impl App {
         }
     }
 
+    /// zvuk kroku podle podložky (voda, mokrý / suchý písek, porost)
+    fn step_sound(&mut self, at: Vec3, load: f32) {
+        let Some((_, sh)) = &self.audio else { return };
+        let y = self.world.terrain.height_at(at.x, at.z);
+        let near_trunks = self.world.obstacles.trunks.iter().any(|t| (t.base.x - at.x).hypot(t.base.z - at.z) < 4.0);
+        let kind = if y < 0.02 {
+            5
+        } else if y < 0.8 || self.world.weather.wetness > 0.5 {
+            4
+        } else if y > 2.5 || near_trunks {
+            6
+        } else {
+            3
+        };
+        if let Ok(mut p) = sh.lock() {
+            p.impacts.push(audio::Impact { kind, gain: (0.25 + 0.15 * load).min(0.7), pan: if self.player.step_phase.sin() > 0.0 { -0.15 } else { 0.15 }, delay: 0.0 });
+        }
+    }
+
     fn grab(&mut self, on: bool) {
         if let Some(g) = &self.gfx {
             let ok = if on {
@@ -478,6 +497,7 @@ impl App {
                     if crossed(ph0, ph1, at) {
                         let (p, d) = body::foot_strike(&self.player, left);
                         self.world.sand.footprint(&self.world.terrain, p, d, left, load, wet);
+                        self.step_sound(p, load);
                     }
                 }
                 // doskok: obě chodidla, zatížení podle rychlosti dopadu
