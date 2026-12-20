@@ -91,8 +91,7 @@ pub struct Renderer {
     pub veg: crate::veg::VegRenderer,
     veg_g1: wgpu::BindGroup,
     scene_l1: wgpu::BindGroupLayout,
-    sand_tex: wgpu::Texture,
-    sand_view: wgpu::TextureView,
+    pub sand_gpu: crate::sandgpu::SandGpu,
     sand_u: wgpu::Buffer,
     surf_tex: wgpu::Texture,
     surf_view: wgpu::TextureView,
@@ -525,18 +524,6 @@ impl Renderer {
             &veg_src,
         );
         // deformace písku kolem hráče (src/sand.rs): R32Float N×N + uniform okna
-        let sand_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("pisek deformace"),
-            size: wgpu::Extent3d { width: crate::sand::N as u32, height: crate::sand::N as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let sand_view = sand_tex.create_view(&Default::default());
         // simulace příboje (src/surf.rs): RGBA32F M×M (hloubka, pěna, mokrost, sediment)
         let surf_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("prilboj"),
@@ -551,6 +538,8 @@ impl Renderer {
         });
         let surf_view = surf_tex.create_view(&Default::default());
         let surf_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("prilboj u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // písek: fyzikální simulace na GPU (src/sandgpu.rs)
+        let sand_gpu = crate::sandgpu::SandGpu::new(&device, &terrain_view, &surf_view);
         let sand_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pisek u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
@@ -574,7 +563,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&veg.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: veg.shadow_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: sand_u.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&sand_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&sand_gpu.view_a) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&surf_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: surf_u.as_entire_binding() },
             ],
@@ -639,8 +628,7 @@ impl Renderer {
             veg,
             veg_g1,
             scene_l1,
-            sand_tex,
-            sand_view,
+            sand_gpu,
             sand_u,
             surf_tex,
             surf_view,
@@ -692,7 +680,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.veg.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.veg.shadow_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: self.sand_u.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sand_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sand_gpu.view_a) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.surf_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: self.surf_u.as_entire_binding() },
             ],
@@ -819,27 +807,12 @@ impl Renderer {
         );
     }
 
-    pub fn upload_sand(&self, sand: &crate::sand::Sand, rows: &[usize]) {
-        use crate::sand::N;
+    /// krok fyzikální simulace písku na GPU a okno písku pro scénu
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_sand(&self, sand: &mut crate::sand::Sand, surf: &mut crate::surf::Surf, terrain: &crate::gen::Terrain, w: &crate::world::Weather, sun_y: f32, dt: f32) {
         self.queue.write_buffer(&self.sand_u, 0, bytemuck::bytes_of(&sand.uniform()));
-        // souvislé úseky řádků najednou
-        let mut i = 0;
-        while i < rows.len() {
-            let start = rows[i];
-            let mut end = start;
-            while i + 1 < rows.len() && rows[i + 1] == end + 1 {
-                i += 1;
-                end += 1;
-            }
-            let data = &sand.h[start * N..(end + 1) * N];
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.sand_tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: start as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(data),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(N as u32 * 4), rows_per_image: Some((end - start + 1) as u32) },
-                wgpu::Extent3d { width: N as u32, height: (end - start + 1) as u32, depth_or_array_layers: 1 },
-            );
-            i += 1;
-        }
+        let sun = (sun_y.max(0.0) * (1.0 - w.cloud * 0.7)).min(1.0);
+        self.sand_gpu.step(&self.device, &self.queue, sand, surf, terrain.size, terrain.n as f32, dt, w.wind_dir, w.wind, w.wetness, sun);
     }
 
     pub fn render(

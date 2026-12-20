@@ -57,6 +57,8 @@ pub struct Surf {
     edge_w: Vec<f32>,
     env: Vec<f32>,
     pub active: bool,
+    /// nahromaděné změny dna pro GPU simulaci písku: (střed okna, M×M hodnot)
+    pub bed_gpu: Option<((i64, i64), Vec<f32>)>,
     /// RGBA32F data pro GPU: hloubka, pěna, mokrost, sediment
     pub gpu: Vec<[f32; 4]>,
 }
@@ -146,6 +148,7 @@ impl Surf {
             edge_w: z(),
             env: z(),
             active: false,
+            bed_gpu: None,
             gpu: vec![[0.0; 4]; M * M],
         }
     }
@@ -231,12 +234,10 @@ impl Surf {
             return;
         }
         // dno = statické + deformace písku (průměr 4×4 buněk písku ~ střed buňky)
-        let sk = (D / crate::sand::CELL).round() as i64;
         for &ii in &self.band {
             let i = ii as usize;
-            let (cx, cz) = self.cell_of(i);
-            let s = sand.get(cx * sk + sk / 2, cz * sk + sk / 2);
-            self.b[i] = self.b0[i] + s;
+            let _ = sand;
+            self.b[i] = self.b0[i];
         }
         let n = ((dt / 0.009).ceil() as usize).clamp(1, 6);
         let h_dt = dt / n as f32;
@@ -348,7 +349,6 @@ impl Surf {
             self.foam[i] = ((self.foam[i] + self.tmp[i] * dt) * (1.0 - dt * decay)).clamp(0.0, 1.0);
         }
         // eroze / usazování
-        let sk2 = sk;
         {
             let (sed, bed) = (P(self.sed.as_mut_ptr()), P(self.bed.as_mut_ptr()));
             let (hh, ux, uz, b0, bb) = (&self.h, &self.ux, &self.uz, &self.b0, &self.b);
@@ -385,23 +385,17 @@ impl Surf {
         self.bed_t += dt;
         if self.bed_t > 0.25 {
             self.bed_t = 0.0;
+            // změny dna předat GPU simulaci písku (sčítá se, dokud si je nevyzvedne)
+            let mut out = match self.bed_gpu.take() {
+                Some((c, v)) if c == self.center => v,
+                _ => vec![0.0f32; M * M],
+            };
             for &ii in &self.band {
                 let i = ii as usize;
-                let dz = self.bed[i];
-                if dz.abs() > 4e-5 {
-                    self.bed[i] = 0.0;
-                    let (cx, cz) = self.cell_of(i);
-                    // rozprostřít stanovým filtrem na 8×8 buněk písku (hladce, bez schodů po 10 cm;
-                    // součet vah = 16 jako u 4×4, objem se zachová)
-                    let w = [0.125f32, 0.375, 0.625, 0.875, 0.875, 0.625, 0.375, 0.125];
-                    let (sx, sz) = (cx * sk2 - sk2 / 2 * 2 + sk2 / 2, cz * sk2 - sk2 / 2 * 2 + sk2 / 2);
-                    for a in 0..8 {
-                        for c in 0..8 {
-                            sand.add(sx + a as i64, sz + c as i64, dz * w[a] * w[c]);
-                        }
-                    }
-                }
+                out[i] += self.bed[i];
+                self.bed[i] = 0.0;
             }
+            self.bed_gpu = Some((self.center, out));
         }
         // data pro GPU
         for &ii in &self.band {

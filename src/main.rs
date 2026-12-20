@@ -9,6 +9,7 @@ mod audio;
 mod obstacles;
 mod fauna;
 mod sand;
+mod sandgpu;
 mod surf;
 mod body;
 mod eco;
@@ -206,8 +207,6 @@ fn headless(args: &Args) {
                 }
             }
         }
-        let rows = world.sand.take_dirty_rows();
-        r.upload_sand(&world.sand, &rows);
     }
     // krabi: 40 s simulace (jako v noci) s hráčem opodál, aby vylezli z nor
     for _ in 0..1200 {
@@ -235,8 +234,17 @@ fn headless(args: &Args) {
             img.save("/tmp/surf_debug.png").ok();
         }
     }
-    let rows = world.sand.take_dirty_rows();
-    r.upload_sand(&world.sand, &rows);
+    {
+        // písek: razítka (stopy, nory) a ustálení sesuvem na GPU
+        let w = &mut world;
+        let sun_y = w.sky.sun_dir.y;
+        log::info!("pisek: {} razitek", w.sand.stamps.len());
+        for _ in 0..20 {
+            r.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
+        }
+        let (lo, hi, m) = r.sand_gpu.debug_stats(&r.device, &r.queue);
+        log::info!("pisek GPU: vyska {:.3}..{:.3} m, prumerna vlhkost {:.2}", lo, hi, m);
+    }
     let near: Vec<_> = world.fauna.crabs.iter().filter(|c| c.state != fauna::CrabState::InBurrow).map(|c| ((c.pos - pos).length(), c.pos)).collect();
     if let Some(n) = near.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) {
         log::info!("nejblizsi krab {:.1} m: {:?}", n.0, n.1);
@@ -281,8 +289,8 @@ fn headless(args: &Args) {
             let w = &mut world;
             w.surf.step(&w.terrain, &mut w.sand, pos, 100.0 + i as f32 / 30.0, 1.0 / 30.0, w.weather.wave_amp, w.weather.wetness);
             r.upload_surf(&w.surf);
-            let rows = w.sand.take_dirty_rows();
-            r.upload_sand(&w.sand, &rows);
+            let sun_y = w.sky.sun_dir.y;
+            r.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
         }
         r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0, body.as_ref());
     }
@@ -497,7 +505,6 @@ impl App {
             for (p, r, e) in impacts {
                 self.world.sand.crater(&self.world.terrain, p, r, e, self.world.weather.wetness);
             }
-            self.world.sand.step(&self.world.terrain, step, 0.35);
             let fev = self.felling.step(step);
             if !fev.is_empty() {
                 self.sound_events(fev);
@@ -551,9 +558,12 @@ impl App {
         let night = self.world.sky.sun_dir.y < -0.05;
         body.append(&self.world.birds.mesh(cam.pos, night));
         let body = if body.idx.is_empty() { None } else { Some(body) };
-        let rows = self.world.sand.take_dirty_rows();
-        g.renderer.upload_sand(&self.world.sand, &rows);
         g.renderer.upload_surf(&self.world.surf);
+        {
+            let w = &mut self.world;
+            let sun_y = w.sky.sun_dir.y;
+            g.renderer.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, dt);
+        }
         for f in self.felling.falling.iter_mut() {
             if !f.done || f.bounces < 99 {
                 g.renderer.veg.set_plant_rotation(&g.renderer.queue, f.plant, f.rotation(), f.pivot);

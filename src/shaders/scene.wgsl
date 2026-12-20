@@ -69,6 +69,17 @@ fn sandAt(c: vec2i) -> f32 {
   return textureLoad(sandTex, vec2i(((c.x % n) + n) % n, ((c.y % n) + n) % n), 0).r;
 }
 
+// vlhkost písku ze simulace (0..1); mimo okno -1
+fn sandMoist(p: vec2f) -> f32 {
+  let cell = sandU.window.z;
+  if (cell <= 0.0) { return -1.0; }
+  let c = floor(p / cell);
+  if (any(abs(c - sandU.window.xy) > vec2f(sandU.window.w * 0.5 - 3.0))) { return -1.0; }
+  let n = i32(sandU.window.w);
+  let ci = vec2i(c);
+  return textureLoad(sandTex, vec2i(((ci.x % n) + n) % n, ((ci.y % n) + n) % n), 0).g;
+}
+
 fn sandH(p: vec2f) -> f32 {
   let cell = sandU.window.z;
   let g2 = p / cell - 0.5;
@@ -1386,6 +1397,14 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     let simWet = max(max(simT.z, smoothstep(0.0, 0.002, simT.x)), g.misc.y);
     wet = mix(wet, select(simWet, 1.0, p.y < waterLevel - 0.05), swT);
   }
+  // vlhkost ze simulace písku (vzlínání u břehu, příboj, déšť, osychání na slunci)
+  let smo = sandMoist(p.xz);
+  // vlhký písek je tmavší, lesklý (vodní film na zrnech) je jen nasycený písek
+  var sat = wet;
+  if (smo >= 0.0 && p.y > waterLevel - 0.05) {
+    wet = max(wet * 0.5, smoothstep(0.05, 0.6, smo));
+    sat = max(smoothstep(0.85, 1.0, smo), select(0.0, 1.0, simT.x > 0.002));
+  }
   // jemný detail: vlnky v písku, zrnitost kamene
   let e = 0.08;
   let rip = vec2f(noise2(p.xz * vec2f(1.6, 0.7) + 2.0) - noise2(p.xz * vec2f(1.6, 0.7) + vec2f(2.0 + e, 2.0)),
@@ -1558,14 +1577,14 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   }
   var col = albedo / PI * (sunE * ndl + moonE + amb);
   // lesk mokrého písku a kamene (GGX, F0 = 0.02 vodní film)
-  let rough = mix(0.8, 0.18, wet);
+  let rough = mix(0.8, 0.18, sat);
   let h = normalize(L - rd);
   let nh = max(dot(n, h), 0.0);
   let a2 = rough * rough * rough * rough;
   let dd = nh * nh * (a2 - 1.0) + 1.0;
   let D = a2 / (PI * dd * dd);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
-  col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
+  col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, sat);
   // odlesky krystalových plošek jednotlivých zrn (třpyt suchého písku na slunci)
   col += sunE * ndl * glint * pow(max(dot(gfn, h), 0.0), 800.0) * 0.5;
   // tenká vrstva vody ze simulace (dobíhající vlna, stékající voda): zrcadlový film, zákal, pěna
