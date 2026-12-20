@@ -89,6 +89,8 @@ pub struct VegRenderer {
     body_ibuf: wgpu::Buffer,
     grass_pipe: wgpu::RenderPipeline,
     grass_part: Part,
+    creeper_pipe: wgpu::RenderPipeline,
+    creeper_part: Part,
     /// zobrazovat stébla trávy kolem kamery
     pub grass: bool,
     shadow_pipe: wgpu::RenderPipeline,
@@ -96,6 +98,8 @@ pub struct VegRenderer {
     shadow_bg: [wgpu::BindGroup; 2],
     last_sun: Vec3,
     pub enabled: bool,
+    /// měřítko vzdáleností LOD a dosahu stébel 0,45..1 (řídí ho rozpočet GPU v main.rs)
+    pub lod_scale: f32,
     /// palmy se kreslí jako geometrie (scéna pak vypne SDF palmy v primárním pohledu a jejich stíny)
     pub palms_geom: bool,
     /// počty z posledního snímku: viditelné instance, trojúhelníky
@@ -153,6 +157,10 @@ impl VegRenderer {
         let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&tuft.verts);
         idx.extend_from_slice(&tuft.idx);
+        let patch = shape::creeper_patch(91);
+        let creeper_part = Part { index_start: idx.len() as u32, index_count: patch.idx.len() as u32, base_vertex: verts.len() as i32 };
+        verts.extend_from_slice(&patch.verts);
+        idx.extend_from_slice(&patch.idx);
         // ------------------------------------------------ instance
         let avg = |a: (f32, f32, f32), b: (f32, f32, f32)| [(a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5];
         let mut idata: Vec<[f32; 4]> = Vec::new();
@@ -333,6 +341,28 @@ impl VegRenderer {
             multiview_mask: None,
             cache: None,
         });
+        let creeper_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("plazivky"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_creeper"), buffers: &[Some(vlayout.clone())], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_veg"),
+                targets: &[Some(wgpu::ColorTargetState { format: VEG_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         // stínový průchod: samostatný malý shader (jen poloha)
         let smod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("veg stin"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/veg_shadow.wgsl").into()) });
         let ls = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -402,12 +432,15 @@ impl VegRenderer {
             body_ibuf,
             grass_pipe,
             grass_part,
+            creeper_pipe,
+            creeper_part,
             grass: true,
             shadow_pipe,
             g2,
             shadow_bg,
             last_sun: Vec3::ZERO,
             enabled: true,
+            lod_scale: 1.0,
             palms_geom: has_palms,
             stats: (0, 0),
         }
@@ -506,7 +539,7 @@ impl VegRenderer {
                 continue;
             }
             let d = (it.center - cam).length() - it.radius * 0.5;
-            let lod = if d < LOD_DIST[0] { 0 } else if d < LOD_DIST[1] { 1 } else { 2 };
+            let lod = if d < LOD_DIST[0] * self.lod_scale { 0 } else if d < LOD_DIST[1] * self.lod_scale { 1 } else { 2 };
             lists[it.proto * 3 + lod].push(i as u32);
         }
         // jeden buffer: hlavní seznamy, stínové (ostrov), stínové (okolí kamery)
@@ -533,7 +566,7 @@ impl VegRenderer {
         let body_vis = vis.len() as u32;
         vis.push(self.body_slot);
         queue.write_buffer(&self.vis_buf, 0, bytemuck::cast_slice(&vis));
-        queue.write_buffer(&self.veg_u, 0, bytemuck::bytes_of(&VegU { vp: vp.to_cols_array_2d(), cam: [cam.x, cam.y, cam.z, 0.0] }));
+        queue.write_buffer(&self.veg_u, 0, bytemuck::bytes_of(&VegU { vp: vp.to_cols_array_2d(), cam: [cam.x, cam.y, cam.z, self.lod_scale] }));
         let palms = if self.palms_geom && self.enabled { 1.0 } else { 0.0 };
         if !sun_up {
             self.cur.p0 = [1.0, 0.0, 0.0, palms];
@@ -645,6 +678,11 @@ impl VegRenderer {
             rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             let gp = &self.grass_part;
             rp.draw_indexed(gp.index_start..gp.index_start + gp.index_count, gp.base_vertex, 0..NN * NN + FN * FN);
+            // plazivky na písku kolem kamery (do ~25 m)
+            const CN: u32 = 72;
+            rp.set_pipeline(&self.creeper_pipe);
+            let cp = &self.creeper_part;
+            rp.draw_indexed(cp.index_start..cp.index_start + cp.index_count, cp.base_vertex, 0..CN * CN);
         }
         self.stats = (n, tris);
         let _ = &self.inst_buf;

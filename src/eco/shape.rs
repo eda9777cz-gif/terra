@@ -870,3 +870,32 @@ pub fn grass_tuft(blades: u32, seed: u64) -> PlantMesh {
     }
     m
 }
+
+/// Prototyp porostu plazivky (Ipomoea pes-caprae, Vigna): výběžky po zemi s listy na řapících.
+/// Jednotková velikost ~1 m; shader ho otočí a položí na terén.
+pub fn creeper_patch(seed: u64) -> PlantMesh {
+    let mut rng = Rng::new(seed);
+    let mut m = PlantMesh { height: 0.15, radius: 0.6, ..Default::default() };
+    for r in 0..3 {
+        let a = r as f32 * 2.1 + rng.f() * 0.8;
+        let mut p = Vec3::new(0.0, 0.01, 0.0);
+        let mut d = Vec3::new(a.cos(), 0.0, a.sin());
+        for k in 0..7 {
+            // výběžek se mírně vlní po písku
+            let nd = (d + Vec3::new(rng.f() - 0.5, 0.0, rng.f() - 0.5) * 0.5).normalize_or_zero();
+            let q = p + nd * 0.13;
+            m.tube(p, q, 0.004, 0.0035, 3, MAT_BARK, 0.3, (0.8, 0.8));
+            // list na řapíku: dvoulaločný (široký) list zvednutý nad písek
+            let side = nd.cross(Vec3::Y).normalize_or_zero() * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let stalk = q + Vec3::Y * (0.04 + 0.05 * rng.f()) + side * 0.03;
+            m.tube(q, stalk, 0.0025, 0.002, 3, MAT_LEAF, 0.5, (0.8, 0.8));
+            let ld = (side * 0.6 + nd * 0.3 + Vec3::Y * 0.4).normalize_or_zero();
+            let up = (Vec3::Y - ld * ld.y).normalize_or_zero();
+            let sz = 0.06 + 0.04 * rng.f();
+            m.leaf(LeafKind::Succulent, stalk, ld, up, sz, sz * 0.95, 0.15, 0.35, 2, MAT_LEAF, 0.4 + 0.5 * rng.f(), 0.8);
+            p = q;
+            d = nd;
+        }
+    }
+    m
+}

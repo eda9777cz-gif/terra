@@ -352,19 +352,30 @@ impl App {
         self.fps_n += 1;
         if self.fps_t > 0.5 {
             if self.auto_res && g.renderer.gpu_ms > 0.0 {
-                let sc = &mut g.renderer.internal_scale;
-                if g.renderer.gpu_ms > 15.0 {
-                    *sc = (*sc - 0.05).max(0.4);
-                } else if g.renderer.gpu_ms < 11.5 && *sc < self.max_scale {
-                    *sc = (*sc + 0.05).min(self.max_scale);
+                let gpu = g.renderer.gpu_ms;
+                let veg_ms = g.renderer.pass_ms[5];
+                // vegetace je omezená trojúhelníky, ne pixely: když tvoří velkou část snímku,
+                // nejdřív se zkrátí vzdálenosti LOD, teprve pak klesá rozlišení
+                let ls = &mut g.renderer.veg.lod_scale;
+                if gpu > 15.0 && veg_ms > gpu * 0.3 && *ls > 0.45 {
+                    *ls = (*ls - 0.05).max(0.45);
+                } else {
+                    let sc = &mut g.renderer.internal_scale;
+                    if gpu > 15.0 {
+                        *sc = (*sc - 0.05).max(0.4);
+                    } else if gpu < 11.5 && *sc < self.max_scale {
+                        *sc = (*sc + 0.05).min(self.max_scale);
+                    } else if gpu < 11.5 && *ls < 1.0 {
+                        *ls = (*ls + 0.05).min(1.0);
+                    }
                 }
             }
             self.log_t += self.fps_t;
             if self.log_t > 3.0 && g.renderer.gpu_ms > 0.0 {
                 let p = g.renderer.pass_ms;
                 log::info!(
-                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | vegetace {:.2} ({} rostlin, {:.1} M troj.) | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
-                    g.renderer.gpu_ms, p[0], p[1], p[5], g.renderer.veg.stats.0, g.renderer.veg.stats.1 as f32 / 1.0e6, p[2], p[3], p[4],
+                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | vegetace {:.2} ({} rostlin, {:.1} M troj., LOD {:.0} %) | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
+                    g.renderer.gpu_ms, p[0], p[1], p[5], g.renderer.veg.stats.0, g.renderer.veg.stats.1 as f32 / 1.0e6, g.renderer.veg.lod_scale * 100.0, p[2], p[3], p[4],
                     (g.config.width as f32 * g.renderer.internal_scale) as u32,
                     (g.config.height as f32 * g.renderer.internal_scale) as u32
                 );

@@ -250,7 +250,7 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let p2 = (cell + vec2f(h1, h2)) * s;
   let d = length(p2 - vu.cam.xz);
   let nearR = f32(GRASS_NN / 2u) * GRASS_NS;
-  let farR = f32(GRASS_FN / 2u) * GRASS_FS;
+  let farR = f32(GRASS_FN / 2u) * GRASS_FS * clamp(vu.cam.w, 0.45, 1.0);
   // vzdálené trsy jen mimo blízký čtverec, na okrajích plynulé řídnutí
   var keep = 1.0;
   if (far) {
@@ -294,5 +294,58 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.leaf = vec4f(mix(vec3f(0.06, 0.095, 0.035), vec3f(0.16, 0.14, 0.07), dry), 0.3);
   o.bark = vec4f(0.1, 0.1, 0.1, 0.25);
   o.lp = wp * 3.0;
+  return o;
+}
+
+// ---------------------------------------------------------------- plazivky na písku (Ipomoea, Vigna)
+const CREEP_N: u32 = 72u;
+const CREEP_S: f32 = 0.7;
+
+@vertex
+fn vs_creeper(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+  var o: VOut;
+  let ix = ii % CREEP_N;
+  let iz = ii / CREEP_N;
+  let cell = floor(vu.cam.xz / CREEP_S) + vec2f(f32(ix), f32(iz)) - f32(CREEP_N / 2u);
+  let h1 = hash12(cell * 1.91 + 3.3);
+  let h2 = hash12(cell * 2.73 + 7.7);
+  let h3 = hash12(cell * 0.57 + 19.1);
+  let p2 = (cell + vec2f(h1, h2)) * CREEP_S;
+  let d = length(p2 - vu.cam.xz);
+  let keep = 1.0 - smoothstep(f32(CREEP_N / 2u) * CREEP_S * 0.8, f32(CREEP_N / 2u) * CREEP_S, d);
+  let gc = textureSampleLevel(groundTex, skySamp, p2 / g.world.x + 0.5, 0.0);
+  let fine = noise2(p2 * 6.0) * 0.14 + noise2(p2 * 23.0) * 0.07 - 0.1;
+  let nC = fbm2(p2 * 1.1 + 7.0, 3) + fine;
+  let amt = smoothstep(1.0 - gc.g - 0.05, 1.0 - gc.g + 0.05, nC * 1.15 - 0.05);
+  let ground = th(p2);
+  if (h3 > amt * keep || ground < 0.25) {
+    o.clip = vec4f(4.0, 4.0, 0.5, 1.0);
+    return o;
+  }
+  let rot = h2 * 6.2832;
+  let cr = cos(rot);
+  let sr = sin(rot);
+  let sc = 0.8 + 0.5 * h1;
+  let lp = vec3f((v.pos.x * cr - v.pos.z * sr) * sc, v.pos.y, (v.pos.x * sr + v.pos.z * cr) * sc);
+  let nl = octDecode(v.oct);
+  o.n = normalize(vec3f(nl.x * cr - nl.z * sr, nl.y, nl.x * sr + nl.z * cr));
+  // položit na terén: výška v místě vrcholu (výběžky sledují tvar písku)
+  let wxz = p2 + lp.xz;
+  var wp = vec3f(wxz.x, th(wxz) + lp.y - 0.005, wxz.y);
+  let tl = f32(v.packed >> 24u) / 255.0;
+  let wspd = g.weather.x;
+  let wdir = vec3f(cos(g.weather.y), 0.0, sin(g.weather.y));
+  wp += wdir * (0.002 + 0.0015 * wspd) * lp.y * 10.0 * sin(g.world.z * 3.0 + h1 * 6.0);
+  o.clip = vu.vp * vec4f(wp, 1.0);
+  o.wp = wp;
+  o.mat = v.packed & 255u;
+  o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
+  o.t = tl;
+  // Ipomoea: sytě zelené lesklé dužnaté listy, načervenalé výběžky
+  o.leaf = vec4f(0.05, 0.12, 0.025, 0.25);
+  o.bark = vec4f(0.18, 0.07, 0.06, 0.6);
+  o.lp = wp * 5.0;
+  o.loc = v.pos;
+  o.barkp = vec4f(2.0, 0.02, 0.1, 0.0);
   return o;
 }
