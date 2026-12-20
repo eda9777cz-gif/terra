@@ -64,11 +64,44 @@ Každý druh musí obsahovat aspoň tyto skupiny polí, všechno ve fyzikálníc
 | Půda a rozklad | poměr C : N, obsah ligninu, rychlost rozkladu opadu (pro půdní model z návrhu) |
 | Oheň | vlhkost, zápalnost, výhřevnost |
 | Hratelnost | jedlé části, využití (dřevo, vlákno, listy), nebezpečnost |
+| Anatomie | vnitřní stavba kmene, větví, plodů, listů a kořenů (viz sekce 2b) |
 
 Pro každou růstovou formu definuj **parametry procedurálního generátoru** (`data/flora/forms.ron`):
 palma (zakřivení kmene, prstence, počet a délka listů, počet lístků, prověšení), strom (větvení podle
 modelu, kolonizace prostoru), keř, liána a plazivka (výběžky po písku), trs trávy. Tvar se vždy generuje
 z těchto parametrů a seedu, nikdy se neukládá jako mesh.
+
+## 2b. Fotorealismus a vnitřní stavba (povinné)
+
+Rostliny musí vypadat fotorealisticky zvenku i **zevnitř**. Když hráč palmu nebo strom zasekne, rozštípe
+poleno nebo rozbije kokos, odhalený řez musí odpovídat skutečné anatomii daného druhu. Vnitřek se proto
+nemodeluje jako textura povrchu, ale jako **objemový procedurální materiál**: funkce `f(bod uvnitř, věk, seed)
+-> materiál`, kterou renderer i fyzika vyhodnotí v libovolném místě nového řezu.
+
+Pro každý druh nastuduj a zapiš do `species/<id>.ron` sekci `anatomy` s měřenými hodnotami a zdroji:
+
+| Část | Co popsat (fyzikálně, s rozměry) |
+| --- | --- |
+| Kmen dvouděložných stromů | kůra (vnější borka, lýko, tloušťka), kambium, běl a jádro (poměr, barvy, vlhkost), letokruhy nebo u tropů přírůstkové zóny (šířka, kontrast, nepravidelnost), dřeňové paprsky, cévy (velikost a hustota pórů), suky po větvích |
+| Kmen palem (jednoděložné) | žádné letokruhy: roztroušené cévní svazky (hustota roste k obvodu a k bázi, průměr svazků, barva vláken), měkký parenchym mezi nimi, vnější tvrdá zóna, jizvy po listech na povrchu |
+| Pandán a podobné | vzdušné opěrné kořeny, vláknitá stavba listů |
+| Plody a semena | kokos: vláknitý mezokarp (tloušťka, směr vláken), tvrdá skořápka s třemi „očky“, bílá dužina (tloušťka podle zralosti), kokosová voda nebo dutina; další plody podobně |
+| Listy a řapíky | řez řapíkem (vlákna, cévní svazky), žilnatina, tloušťka čepele, voskový povrch |
+| Kořeny | hlavní typ (svazčité u palem, kůlové a opěrné u stromů), barva a stavba řezu |
+
+Požadavky na vzhled zvenku:
+- Tvar vzniká z růstu (architektonický model, gravitace, vítr, světlo), ne z náhodného šumu. Každý jedinec
+  je jiný a odpovídá stáří a stanovišti.
+- Materiály jsou fyzikální: listy jako tenký průsvitný povrch s difuzní propustností a voskovou vrstvou
+  (parametry modelu PROSPECT, kde jsou k dispozici), kůra s mikrogeometrií (praskliny, šupiny, lišejníky
+  podle vlhkosti a stáří), suché a hnědnoucí listy podle věku a stresu.
+- Detail podle vzdálenosti: blízko skutečná geometrie lístků a struktura kůry, daleko statisticky správná
+  náhrada se stejnou barvou, propustností a siluetou.
+- Ověření: ke každému hlavnímu druhu porovnej render (`--shot`) se skutečnými fotografiemi
+  (jen jako referenci k porovnání, nekopíruj je do projektu) a zapiš rozdíly do `docs/flora.md`.
+
+V `src/eco/` k tomu přidej `anatomy.rs` s vyhodnocením objemového materiálu (CPU verze pro fyziku a test,
+WGSL verze pro renderer) a test, který vyrenderuje řez kmenem palmy a stromu do PNG pro vizuální kontrolu.
 
 ## 3. Zapojení do projektu
 
@@ -88,7 +121,7 @@ z těchto parametrů a seedu, nikdy se neukládá jako mesh.
    trávy a plazivky jako hustotní pole, ne jednotlivé instance.
 5. Přidej testy (`cargo test`): načtení všech souborů, validace, deterministické rozmístění se stejným
    seedem, kokosové palmy v pobřežní zóně a mangrovy jen v mělké chráněné vodě.
-6. Dokumentace `docs/flora.md`: popis formátu s příkladem jednoho druhu, tabulka všech druhů se zónami
+6. Dokumentace `docs/flora.md` (včetně porovnání renderů s fotografiemi a popisu anatomie): popis formátu s příkladem jednoho druhu, tabulka všech druhů se zónami
    a odkazy na zdroje (vlastními slovy, žádné kopírování textu ze zdrojů), seznam odhadnutých hodnot.
 
 ## Pravidla
