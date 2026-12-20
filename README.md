@@ -75,7 +75,12 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **TAA** s Haltonovým jitterem a reprojekcí (antialiasing + odšumění mraků).
 - **Oko**: adaptace na jas (rychlá na světlo, pomalejší do tmy), velikost zornice (Moon-Spencer),
   jednoduchý glare kolem jasných zdrojů, mezopické/skotopické vidění (Purkyňův posun, ztráta barev).
-- **Palmy (náběh F1)**: 240 procedurálních kokosových palem (`gen::place_palms`), SDF kmen se zakřivením
+- **Systém rostlin (`src/eco/`, data `data/flora/`)**: 49 druhů tropického ostrova ze zdrojů (RON, odhady
+  označené `odhad: true`), 8 zón od moře do vnitrozemí, rozmístění podle terénu, vzdálenosti od pobřeží,
+  expozice vůči pasátu, solné spršky, slanosti, vlhkosti, živin a stínu (~1 800 instancí + hustotní pole
+  trav, plazivek a mořských trav), výživové hodnoty jedlých částí pro survival a vnitřní stavba (anatomie)
+  kmenů a plodů jako objemový materiál (CPU + `shaders/anatomy.wgsl`). Popis: `docs/flora.md`.
+- **Palmy (náběh F1)**: kokosové palmy z dat druhu *Cocos nucifera* (dříve `gen::place_palms`, ten zůstal jako záloha), SDF kmen se zakřivením
   a prstenci, 10 listů s prověšením a prosvícením, kokosy; trasování přes mřížku 32×32 buněk (2D DDA),
   stíny palem na terénu i na sobě navzájem, kolize hráče s kmeny.
 - **Kameny a žabky (náběh F1)**: 32 volných kamenů na pláži (`src/stones.rs`): zvednutí, hod s nabitím
@@ -90,7 +95,9 @@ src/
   main.rs      okno (winit 0.30), smyčka, vstup, headless režim --shot
   ocean.rs     FFT oceán: spektrum JONSWAP (CPU) + inverzní FFT 256² na GPU
   render.rs    wgpu 31: průchody scéna -> TAA -> adaptace oka (compute) -> výstup oka
-  world.rs     sdílený stav světa: terén, obloha, počasí (presety, plynulé přechody)
+  world.rs     sdílený stav světa: terén, vegetace, obloha, počasí (presety, plynulé přechody)
+  eco/         systém rostlin: species.rs (datový model), mod.rs (načtení, validace),
+               placement.rs (pole stanoviště, rozmístění), anatomy.rs (vnitřní stavba), tests.rs
   gen.rs       procedurální ostrov, eroze, balvany
   atmo.rs      slunce, měsíc, transmitance, ambient z oblohy (CPU)
   player.rs    controller hráče
@@ -102,6 +109,9 @@ src/
     taa.wgsl     časová akumulace
     eye.wgsl     adaptace oka (compute)
     post.wgsl    glare, skotopické vidění, expozice, ACES
+    anatomy.wgsl objemový materiál řezů kmenem a plodem (zatím nepřipojený, F1 kácení)
+data/flora/    druhy (species/*.ron), zóny, formy, biom
+tools/         gen_flora.py – autorský generátor dat flóry (zdroj pravdy jsou RON soubory)
 ```
 
 ## Známá omezení F0 (rozdíly proti návrhu)
@@ -114,5 +124,8 @@ src/
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
+- Ze systému rostlin se zatím vykreslují jen kokosové palmy; ostatní formy (stromy, keře, pandány,
+  mangrovy, trávy) jsou rozmístěné a zalogované, vykreslení je F1 (plán v `docs/flora.md`).
+- Vlhkost a živiny pro rozmístění rostlin jsou dočasná pole odvozená z terénu (do půdního modelu).
 - Palmy zatím nerostou a nejde je kácet (ve vodě se odrážejí, kameny zatím ne); bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

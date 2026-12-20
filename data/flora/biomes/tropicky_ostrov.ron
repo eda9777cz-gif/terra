@@ -1,0 +1,239 @@
+// Terra – flóra tropického ostrova. Formát a zdroje: docs/flora.md. Jednotky: m, kg, °C, roky, ‰, GPa, MPa, MJ/kg; barvy lineární RGB.
+(
+    id: "tropicky_ostrov",
+    name_cs: "tropický ostrov Indo-Pacifiku",
+    description: "Vulkanicko-korálový ostrov ve 14° s. š. s pasátem; skladba podle flór atolů Marshallových ostrovů, Kiritimati a Velkého bariérového útesu. Karibské druhy jsou v datech pro srovnání, v tomto biomu se nevysazují.",
+    trade_wind_dir_rad: 0.7,
+    rainfall_mm: 2200.0,
+    mean_temp_c: 27.5,
+    instance_cap: 2000,
+    field_res_m: 4.0,
+    entries: [
+        (
+            species: "thalassia_hemprichii",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "halodule_uninervis",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "syringodium_isoetifolium",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "enhalus_acoroides",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "halimeda_opuntia",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "rhizophora_mucronata",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "bruguiera_gymnorrhiza",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "avicennia_marina",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "lumnitzera_racemosa",
+            abundance: 0.3,
+            zones: [],
+        ),
+        (
+            species: "ipomoea_pes_caprae",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "lepturus_repens",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "sesuvium_portulacastrum",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "vigna_marina",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "canavalia_rosea",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "cassytha_filiformis",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "fimbristylis_cymosa",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "sporobolus_virginicus",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "thuarea_involuta",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "spinifex_littoreus",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "scaevola_taccada",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "heliotropium_foertherianum",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "suriana_maritima",
+            abundance: 0.35,
+            zones: [],
+        ),
+        (
+            species: "pemphis_acidula",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "sophora_tomentosa",
+            abundance: 0.2,
+            zones: [],
+        ),
+        (
+            species: "pandanus_tectorius",
+            abundance: 0.8,
+            zones: [],
+        ),
+        (
+            species: "cocos_nucifera",
+            abundance: 1.0,
+            zones: [],
+        ),
+        (
+            species: "terminalia_catappa",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "calophyllum_inophyllum",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "barringtonia_asiatica",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "hibiscus_tiliaceus",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "casuarina_equisetifolia",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "thespesia_populnea",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "cordia_subcordata",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "guettarda_speciosa",
+            abundance: 0.5,
+            zones: [],
+        ),
+        (
+            species: "hernandia_nymphaeifolia",
+            abundance: 0.25,
+            zones: [],
+        ),
+        (
+            species: "pisonia_grandis",
+            abundance: 0.8,
+            zones: [],
+        ),
+        (
+            species: "morinda_citrifolia",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "artocarpus_altilis",
+            abundance: 0.3,
+            zones: [],
+        ),
+        (
+            species: "ochrosia_oppositifolia",
+            abundance: 0.3,
+            zones: [],
+        ),
+        (
+            species: "premna_serratifolia",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "ficus_tinctoria",
+            abundance: 0.3,
+            zones: [],
+        ),
+        (
+            species: "cyrtosperma_merkusii",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "acrostichum_aureum",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
+            species: "portulaca_lutea",
+            abundance: 0.5,
+            zones: [],
+        ),
+    ],
+    sources: [
+        (key: "thaman2015", cite: "Thaman R. R., Tye A. (2015): Flora of Kiritimati (Christmas) Atoll. Atoll Research Bulletin 608 (typy vegetace: Pisonia, Tournefortia, Scaevola, Suriana).", url: "https://repository.usp.ac.fj/id/eprint/8755/"),
+        (key: "vandervelde2003", cite: "Vander Velde N. (2003): The vascular plants of Majuro Atoll, Marshall Islands. Atoll Research Bulletin 503.", url: "https://repository.si.edu/bitstream/handle/10088/5922/00503.pdf"),
+        (key: "pacsci_atoll", cite: "Článek o vegetaci a zonaci atolů Marshallových ostrovů (Pacific Science, University of Hawaii): zonace od moře, rozdíl malých a velkých ostrůvků.", url: "https://core.ac.uk/download/5098363.pdf"),
+        (key: "lizard", cite: "Leon J. X., Phinn S. R.: mapování mořských trav (Thalassia hemprichii, Halodule uninervis) v mělké vodě 0–5 m, Lizard Island, Velký bariérový útes.", url: "https://core.ac.uk/download/43364867.pdf"),
+    ],
+)

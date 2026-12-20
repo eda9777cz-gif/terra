@@ -2,6 +2,7 @@
 
 use crate::atmo::Sky;
 use crate::gen::{place_palms, Palm, Terrain};
+use crate::eco::{Flora, Vegetation};
 
 #[derive(Clone, Copy)]
 pub struct Weather {
@@ -45,6 +46,9 @@ impl Weather {
 pub struct World {
     pub terrain: Terrain,
     pub palms: Vec<Palm>,
+    /// rozmístěná vegetace ze systému rostlin (None = data flóry se nepodařilo načíst)
+    pub vegetation: Option<Vegetation>,
+    pub flora: Option<Flora>,
     pub stones: crate::stones::Stones,
     pub sky: Sky,
     pub weather: Weather,
@@ -56,13 +60,29 @@ pub struct World {
 impl World {
     pub fn new(seed: u32, tod: f32, weather: u32) -> World {
         let terrain = Terrain::generate(seed, 1024.0, 2048);
-        let palms = place_palms(&terrain, seed);
+        // systém rostlin: druhy z data/flora -> rozmístění podle zón a nároků
+        let (flora, vegetation, palms) = match Flora::load_default() {
+            Ok(flora) => {
+                let errs = flora.validate();
+                for e in &errs {
+                    log::warn!("flora: {e}");
+                }
+                let veg = crate::eco::place_vegetation(&terrain, &flora, seed);
+                veg.log_summary(&flora);
+                let palms = veg.palms(&flora);
+                (Some(flora), Some(veg), palms)
+            }
+            Err(e) => {
+                log::error!("flora: {e} – pouzivam nahradni rozmisteni palem");
+                (None, None, place_palms(&terrain, seed))
+            }
+        };
         log::info!("palem: {}", palms.len());
         let stones = crate::stones::Stones::spawn(&terrain, seed);
         let w = Weather::preset(weather);
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
-        World { terrain, palms, stones, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, vegetation, flora, stones, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.

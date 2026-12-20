@@ -45,7 +45,20 @@ bez objektů, zvuku a interakcí).
 
 ## Tvůj úkol – pořadí priorit
 
-### 1. PRVNÍ ÚKOL: flóra tropického ostrova (rešerše + implementace)
+### 1. Flóra tropického ostrova – HOTOVÝ ZÁKLAD (prosinec 2026)
+
+Hotovo: rešerše 49 druhů (20 hlavních) se zdroji, formát RON v `data/flora/`, modul `src/eco/`
+(načítání, validace, `place_vegetation`, `anatomy.rs` + `shaders/anatomy.wgsl`), náhrada
+`gen::place_palms`, výživové hodnoty pro survival, testy, `docs/flora.md`. Zbývá: porovnání s
+fotografiemi (dohledat v prohlížeči), vykreslení ostatních forem, růst v čase, půdní model.
+
+Další požadavky uživatele (zapsat do návrhu a postupně realizovat): každé stéblo a list jako geometrie
+s LOD a průsvitem listů (PROSPECT), fotorealistické procedurální materiály, realističtější stíny včetně
+stínů mraků, procedurální tělo hráče s viditelnými končetinami a kamerou v očích, reakce oka na pohled
+do slunce (oslnění, paobrazy, dvoufázová adaptace), systém výživy a kalorií pro hráče, procedurální
+fauna a její simulace (návrh `docs/fauna.md`).
+
+#### Původní zadání flóry
 
 Začni tímto úkolem, ještě před čímkoliv jiným. Kompletní zadání je v **`docs/PROMPT_VEGETACE.md`**.
 Přečti si ho celé a postupuj podle něj:

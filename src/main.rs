@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod eco;
 mod gen;
 mod math;
 mod ocean;
