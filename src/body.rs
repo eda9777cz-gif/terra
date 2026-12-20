@@ -129,3 +129,19 @@ pub fn build(p: &Player, terrain: &Terrain, held_stone: Option<(Vec3, f32)>, cha
     }
     m
 }
+
+/// Poloha došlapu chodidla (střed otisku) a směr chůze – shodná s krokovým cyklem v `build`.
+pub fn foot_strike(p: &Player, left: bool) -> (Vec3, glam::Vec2) {
+    let h = HEIGHT;
+    let fwd = Vec3::new(p.yaw.sin(), 0.0, -p.yaw.cos());
+    let right = Vec3::new(p.yaw.cos(), 0.0, p.yaw.sin());
+    let speed = Vec3::new(p.vel.x, 0.0, p.vel.z).length();
+    let walk = (speed / 1.5).min(1.0);
+    let run = ((speed - 1.6) / 4.0).clamp(0.0, 1.0);
+    let stride = (0.35 + 0.45 * run) * walk;
+    let hw = 0.191 * h * 0.5;
+    let k = if left { -1.0 } else { 1.0 };
+    let at = p.pos - fwd * 0.11 + right * (k * hw * 0.75 + k * 0.03) + fwd * (stride * 0.5 + 0.03);
+    let dir = Vec3::new(p.vel.x, 0.0, p.vel.z).normalize_or(fwd);
+    (at, glam::Vec2::new(dir.x, dir.z))
+}

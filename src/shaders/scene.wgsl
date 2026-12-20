@@ -27,6 +27,42 @@ struct ShadowU {
 @group(1) @binding(1) var shadowTex: texture_depth_2d_array;
 @group(1) @binding(2) var shadowSamp: sampler_comparison;
 @group(1) @binding(3) var<uniform> su: ShadowU;
+// deformace písku kolem hráče (src/sand.rs): odchylka výšky v m, toroidní mřížka N × N
+struct SandU {
+  window: vec4f, // xy = buňka středu okna, z = velikost buňky (m), w = N
+};
+@group(1) @binding(4) var<uniform> sandU: SandU;
+@group(1) @binding(5) var sandTex: texture_2d<f32>;
+
+fn sandAt(c: vec2i) -> f32 {
+  let n = i32(sandU.window.w);
+  return textureLoad(sandTex, vec2i(((c.x % n) + n) % n, ((c.y % n) + n) % n), 0).r;
+}
+
+fn sandH(p: vec2f) -> f32 {
+  let cell = sandU.window.z;
+  let g2 = p / cell - 0.5;
+  let c = vec2i(floor(g2));
+  let f = g2 - floor(g2);
+  // hladká (smoothstep) interpolace mezi buňkami – bez zubatých hran otisku
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sandAt(c), sandAt(c + vec2i(1, 0)), u.x), mix(sandAt(c + vec2i(0, 1)), sandAt(c + vec2i(1, 1)), u.x), u.y);
+}
+
+// odchylka výšky písku a její gradient (centrální diference); mimo okno nula
+fn sandDeform(p: vec2f) -> vec3f {
+  let cell = sandU.window.z;
+  if (cell <= 0.0) { return vec3f(0.0); }
+  let c = floor(p / cell);
+  let half = sandU.window.w * 0.5 - 3.0;
+  if (any(abs(c - sandU.window.xy) > vec2f(half))) { return vec3f(0.0); }
+  let h = sandH(p);
+  if (h == 0.0 && sandH(p + vec2f(cell, 0.0)) == 0.0 && sandH(p + vec2f(0.0, cell)) == 0.0) { return vec3f(0.0); }
+  let e = cell * 0.5;
+  let dx = (sandH(p + vec2f(e, 0.0)) - sandH(p - vec2f(e, 0.0))) / (2.0 * e);
+  let dz = (sandH(p + vec2f(0.0, e)) - sandH(p - vec2f(0.0, e))) / (2.0 * e);
+  return vec3f(h, dx, dz);
+}
 
 fn shadowPcf(c: vec4f, layer: i32, bias: f32) -> f32 {
   let uv = c.xy * vec2f(0.5, -0.5) + 0.5;
@@ -969,11 +1005,53 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let rip = vec2f(noise2(p.xz * vec2f(1.6, 0.7) + 2.0) - noise2(p.xz * vec2f(1.6, 0.7) + vec2f(2.0 + e, 2.0)),
                   noise2(p.xz * 3.1) - noise2(p.xz * 3.1 + vec2f(0.0, e)));
   n = normalize(n + vec3f(rip.x, 0.0, rip.y) * (0.6 * (1.0 - rock) + 0.25 * rock));
+  // stopy v písku: normála z gradientu deformace, uvnitř otisku stín stěn (okluze)
+  let sd = sandDeform(p.xz);
+  n = normalize(n + vec3f(-sd.y, 0.0, -sd.z));
+  let printAO = 1.0 - clamp(-sd.x * 12.0, 0.0, 0.35);
 
   let slope = 1.0 - n.y;
   let nz = fbm2(p.xz * 0.35, 3);
-  let sandDry = mix(vec3f(0.46, 0.39, 0.29), vec3f(0.56, 0.48, 0.36), nz);
-  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), wet);
+  var sandDry = mix(vec3f(0.46, 0.39, 0.29), vec3f(0.56, 0.48, 0.36), nz);
+  // zblízka jednotlivá zrna (korálový a křemitý písek ~0,3–1,5 mm): barva podle minerálu
+  // a úlomky lastur a korálů (~1–3 cm)
+  let camd = length(p - g.cam_pos.xyz);
+  var glint = 0.0;
+  var gfn = n;
+  if (camd < 8.0 && rock < 0.5) {
+    let gw = 1.0 - smoothstep(3.0, 8.0, camd);
+    let q = p.xz * 900.0; // ~1,1 mm zrna
+    let gi = floor(q);
+    let gh = hash12(gi);
+    let gh2 = hash12(gi + 31.7);
+    var gc3 = vec3f(1.0);
+    if (gh < 0.08) { gc3 = vec3f(0.55, 0.5, 0.45); }        // tmavé minerály
+    else if (gh < 0.2) { gc3 = vec3f(1.18, 1.1, 1.02); }    // bílé úlomky korálů
+    else if (gh < 0.26) { gc3 = vec3f(1.12, 0.92, 0.88); }  // narůžovělé foraminifery a lastury
+    else { gc3 = vec3f(0.9 + 0.2 * gh2); }
+    // hrana zrna tmavší (stín mezi zrny)
+    let fq = fract(q) - 0.5;
+    let edge = smoothstep(0.32, 0.5, max(abs(fq.x), abs(fq.y)));
+    sandDry *= mix(vec3f(1.0), gc3 * (1.0 - 0.25 * edge), gw);
+    // odlesky z ploch krystalů (křemen, kalcit) – jen pár zrn natočených k slunci
+    glint = gw * step(0.97, hash12(gi + 5.3)) * (1.0 - wet);
+    gfn = normalize(n + (vec3f(hash12(gi + 1.1), hash12(gi + 2.2), hash12(gi + 3.3)) - 0.5) * 1.4);
+    // úlomky lastur a korálů
+    let sq = p.xz * 40.0;
+    let si = floor(sq);
+    let sh = hash12(si + 77.0);
+    if (sh > 0.93) {
+      let sf = fract(sq) - vec2f(0.5) + (vec2f(hash12(si), hash12(si + 3.1)) - 0.5) * 0.4;
+      let shellR = 0.12 + 0.2 * hash12(si + 9.0);
+      if (length(sf * vec2f(1.0, 1.6)) < shellR) {
+        let tint = select(vec3f(1.25, 1.18, 1.08), vec3f(1.2, 0.95, 0.9), hash12(si + 2.0) > 0.6);
+        sandDry = mix(sandDry, sandDry * tint, gw);
+      }
+    }
+  }
+  // čerstvě rozrytý písek ve stopě je vlhčí a tmavší (vlhkost zpod povrchu)
+  let dug = clamp(-sd.x * 25.0, 0.0, 1.0) * (1.0 - wet);
+  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), max(wet, dug * 0.35)) * printAO;
   // pokryv půdy podle rozmístěné vegetace (eco::Vegetation::ground_map)
   let gc = textureSampleLevel(groundTex, skySamp, p.xz / g.world.x + 0.5, 0.0);
   // pokryvnost = podíl plochy: skvrny vzniknou prahováním šumu tak, aby zabraly právě daný podíl
@@ -1045,6 +1123,8 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let D = a2 / (PI * dd * dd);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
   col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
+  // odlesky krystalových plošek jednotlivých zrn (třpyt suchého písku na slunci)
+  col += sunE * ndl * glint * pow(max(dot(gfn, h), 0.0), 500.0) * 3.0;
   return col;
 }
 

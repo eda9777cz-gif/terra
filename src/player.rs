@@ -13,6 +13,7 @@ pub struct Input {
     pub jump: bool,
 }
 
+#[derive(Clone)]
 pub struct Player {
     /// pozice chodidel
     pub pos: Vec3,

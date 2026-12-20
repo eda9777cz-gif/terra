@@ -91,6 +91,9 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **Kameny a žabky (náběh F1)**: 32 volných kamenů na pláži (`src/stones.rs`): zvednutí, hod s nabitím
   (síla z energie paže a hmotnosti), odpor vzduchu, kutálení a tření o písek, vztlak a odpor ve vodě,
   žabky podle úhlu dráhy, rychlosti a rotace (Clanet et al. 2004); vykreslení jako SDF se stíny; testy.
+- **Písek** (`src/sand.rs`): stopy bosých chodidel z krokového cyklu (hloubka podle vlhkosti a zatížení,
+  val z vytlačeného písku, sesuv podle úhlu vnitřního tření 33° / vlhký písek strmější), smývání v příboji,
+  zblízka jednotlivá zrna (křemen, korál, tmavé minerály, foraminifery), úlomky lastur a třpyt krystalů.
 - **Hráč**: chůze po terénu (realistické rychlosti), přikrčení, brodění, plavání se vztlakem, volný let.
   Procedurální tělo v pohledu z první osoby (`src/body.rs`, antropometrie Drillis-Contini, IK nohou na
   terén, ruce v protifázi, pravá ruka drží kámen), kamera v očích s pohupováním hlavy. Zatím hrubé

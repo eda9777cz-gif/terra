@@ -89,6 +89,9 @@ pub struct Renderer {
     pub veg: crate::veg::VegRenderer,
     veg_g1: wgpu::BindGroup,
     scene_l1: wgpu::BindGroupLayout,
+    sand_tex: wgpu::Texture,
+    sand_view: wgpu::TextureView,
+    sand_u: wgpu::Buffer,
 }
 
 /// Měření času GPU přes timestamp queries (začátek prvního a konec posledního průchodu).
@@ -299,6 +302,8 @@ impl Renderer {
                 },
                 samp(2, wgpu::SamplerBindingType::Comparison),
                 unif(3),
+                unif(4),
+                tex(5, false),
             ],
         });
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -466,6 +471,20 @@ impl Renderer {
             &scene_l1,
             &veg_src,
         );
+        // deformace písku kolem hráče (src/sand.rs): R32Float N×N + uniform okna
+        let sand_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pisek deformace"),
+            size: wgpu::Extent3d { width: crate::sand::N as u32, height: crate::sand::N as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sand_view = sand_tex.create_view(&Default::default());
+        let sand_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pisek u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("veg nahradni"),
@@ -487,6 +506,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&veg.shadow_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&veg.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: veg.shadow_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: sand_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&sand_view) },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
@@ -547,6 +568,9 @@ impl Renderer {
             veg,
             veg_g1,
             scene_l1,
+            sand_tex,
+            sand_view,
+            sand_u,
         }
     }
 
@@ -593,6 +617,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.veg.shadow_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.veg.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.veg.shadow_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: self.sand_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sand_view) },
             ],
         });
         let hdr = mk("hdr");
@@ -659,6 +685,30 @@ impl Renderer {
     }
 
     /// Vykreslí jeden snímek do `out` (swapchain nebo offscreen textura).
+    /// Nahraje změněné řádky deformace písku a polohu okna.
+    pub fn upload_sand(&self, sand: &crate::sand::Sand, rows: &[usize]) {
+        use crate::sand::N;
+        self.queue.write_buffer(&self.sand_u, 0, bytemuck::bytes_of(&sand.uniform()));
+        // souvislé úseky řádků najednou
+        let mut i = 0;
+        while i < rows.len() {
+            let start = rows[i];
+            let mut end = start;
+            while i + 1 < rows.len() && rows[i + 1] == end + 1 {
+                i += 1;
+                end += 1;
+            }
+            let data = &sand.h[start * N..(end + 1) * N];
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.sand_tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: start as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(data),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(N as u32 * 4), rows_per_image: Some((end - start + 1) as u32) },
+                wgpu::Extent3d { width: N as u32, height: (end - start + 1) as u32, depth_or_array_layers: 1 },
+            );
+            i += 1;
+        }
+    }
+
     pub fn render(
         &mut self,
         out: &wgpu::TextureView,

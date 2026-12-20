@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod sand;
 mod body;
 mod eco;
 mod veg;
@@ -147,6 +148,31 @@ fn headless(args: &Args) {
     let (_a, device, queue) = pollster::block_on(gpu(None));
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = Renderer::new(device, queue, fmt, &world);
+    // náhled stop: hráč ušel ~4 m směrem ke kameře (stopy vedou pod kamerou dopředu)
+    if args.body {
+        let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
+        let start = pos - Vec3::Y * 1.685 + fwd * 1.0;
+        let mut pl = Player::new(start, yaw);
+        pl.on_ground = true;
+        pl.vel = fwd * 1.4;
+        world.sand.recenter(start);
+        let dt = 1.0 / 60.0;
+        for _ in 0..200 {
+            let ph0 = pl.step_phase;
+            pl.pos += pl.vel * dt;
+            pl.pos.y = world.terrain.height_at(pl.pos.x, pl.pos.z);
+            pl.step_phase += dt * std::f32::consts::TAU * (0.45 + 0.17 * 1.4);
+            for (left, at) in [(true, std::f32::consts::FRAC_PI_2), (false, 3.0 * std::f32::consts::FRAC_PI_2)] {
+                let tau = std::f32::consts::TAU;
+                if ((pl.step_phase - at) / tau).floor() > ((ph0 - at) / tau).floor() {
+                    let (p, d) = body::foot_strike(&pl, left);
+                    world.sand.footprint(&world.terrain, p, d, left, 1.17, 0.0);
+                }
+            }
+        }
+        let rows = world.sand.take_dirty_rows();
+        r.upload_sand(&world.sand, &rows);
+    }
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shot"),
         size: wgpu::Extent3d { width: args.w, height: args.h, depth_or_array_layers: 1 },
@@ -322,12 +348,44 @@ impl App {
         let step = 1.0 / SIM_HZ;
         self.world.time_scale = if self.fast_time { 0.5 } else { 24.0 / (48.0 * 60.0) };
         while self.acc >= step {
+            let ph0 = self.player.step_phase;
+            let air0 = !self.player.on_ground;
+            let vy0 = self.player.vel.y;
             self.player.step(step, &self.input, &self.world.terrain, &self.world.palms);
+            // stopy v písku: došlap levé nohy při fázi π/2, pravé při 3π/2 (shodně s body.rs)
+            if !self.player.fly && self.player.on_ground {
+                let ph1 = self.player.step_phase;
+                let speed = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length();
+                let load = 1.0 + 0.12 * speed; // dopad při běhu zatíží chodidlo víc
+                let crossed = |a: f32, b: f32, at: f32| {
+                    let tau = std::f32::consts::TAU;
+                    ((b - at) / tau).floor() > ((a - at) / tau).floor()
+                };
+                let wet = self.world.weather.wetness;
+                for (left, at) in [(true, std::f32::consts::FRAC_PI_2), (false, 3.0 * std::f32::consts::FRAC_PI_2)] {
+                    if crossed(ph0, ph1, at) {
+                        let (p, d) = body::foot_strike(&self.player, left);
+                        self.world.sand.footprint(&self.world.terrain, p, d, left, load, wet);
+                    }
+                }
+                // doskok: obě chodidla, zatížení podle rychlosti dopadu
+                if air0 && vy0 < -2.0 {
+                    let load = 1.5 + (-vy0 - 2.0) * 0.4;
+                    for left in [true, false] {
+                        let mut pl = self.player.clone();
+                        pl.vel = Vec3::ZERO;
+                        let (p, d) = body::foot_strike(&pl, left);
+                        self.world.sand.footprint(&self.world.terrain, p, d, left, load, wet);
+                    }
+                }
+            }
             self.world.step(step);
             let (eye, fwd) = (self.player.eye(), self.player.forward());
             self.world.stones.step(step, &self.world.terrain, eye, fwd, self.time_s);
+            self.world.sand.step(&self.world.terrain, step, 0.35);
             self.acc -= step;
         }
+        self.world.sand.recenter(self.player.pos);
         let Some(g) = &mut self.gfx else { return };
         let frame = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -346,6 +404,8 @@ impl App {
             let held = st.held.map(|i| (st.list[i].pos, st.list[i].radius));
             Some(body::build(&self.player, &self.world.terrain, held, st.charge.unwrap_or(0.0)))
         };
+        let rows = self.world.sand.take_dirty_rows();
+        g.renderer.upload_sand(&self.world.sand, &rows);
         g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt, body.as_ref());
         g.renderer.queue.present(frame);
         self.fps_t += dt;

@@ -43,6 +43,17 @@ impl Terrain {
         a + (b - a) * fz
     }
 
+    /// Maska skály v bodě (nejbližší buňka).
+    pub fn rock_at(&self, x: f32, z: f32) -> f32 {
+        let n = self.n as f32;
+        let gx = ((x / self.size + 0.5) * n) as isize;
+        let gz = ((z / self.size + 0.5) * n) as isize;
+        if gx < 0 || gz < 0 || gx >= self.n as isize || gz >= self.n as isize {
+            return 0.0;
+        }
+        self.rock[self.idx(gx as usize, gz as usize)]
+    }
+
     /// Vygeneruje ostrov. `seed` mění tvar, rozlišení `n` je finální mřížka.
     pub fn generate(seed: u32, size: f32, n: usize) -> Terrain {
         let t0 = std::time::Instant::now();

@@ -50,6 +50,8 @@ pub struct World {
     pub vegetation: Option<Vegetation>,
     pub flora: Option<Flora>,
     pub stones: crate::stones::Stones,
+    /// deformace písku kolem hráče (stopy)
+    pub sand: crate::sand::Sand,
     pub sky: Sky,
     pub weather: Weather,
     pub weather_target: u32,
@@ -82,7 +84,7 @@ impl World {
         let w = Weather::preset(weather);
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
-        World { terrain, palms, vegetation, flora, stones, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, vegetation, flora, stones, sand: crate::sand::Sand::new(), sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.
