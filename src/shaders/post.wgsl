@@ -82,6 +82,34 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let La = max(eye[0], 1e-5);
   let pupil = eye[1];
   var c = textureSampleLevel(hist, samp, in.uv, 0.0).rgb;
+  // Kontrastně adaptivní doostření (CAS, Lottes 2019, podle Swash/Zicore – MIT): po TAA, jen jas, na hodnotách
+  // podobných displeji (sqrt(x/(1+x)) ~ AgX), síla podle lokálního kontrastu, ořez do rozsahu 3×3 proti lemům.
+  {
+    let kexp = 0.2 * (1.03 - 2.0 / (2.0 + log(La + 1.0) / log(10.0))) / 0.66 / La;
+    let ts = 1.0 / vec2f(textureDimensions(hist));
+    var mn = 1.0;
+    var mx = 0.0;
+    var cross = 0.0;
+    var e = 0.0;
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        let l = luminance(textureSampleLevel(hist, samp, in.uv + vec2f(f32(x), f32(y)) * ts, 0.0).rgb) * kexp;
+        let v = sqrt(max(l, 0.0) / (1.0 + max(l, 0.0)));
+        mn = min(mn, v);
+        mx = max(mx, v);
+        if (x == 0 && y == 0) { e = v; } else if (x == 0 || y == 0) { cross += v * 0.25; }
+      }
+    }
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+    let sharp = 0.6;
+    var en = e + (e - cross) * 2.5 * sharp * amp;
+    en = clamp(en, mn - (mx - mn) * 0.15, mx + (mx - mn) * 0.15);
+    en = clamp(en, 0.0, 0.999);
+    // zpět na jas: v = sqrt(x/(1+x)) -> x = v²/(1−v²)
+    let xo = e * e / (1.0 - e * e);
+    let xn = en * en / (1.0 - en * en);
+    if (xo > 1e-6) { c *= xn / xo; }
+  }
 
   // glare: rozptyl světla velmi jasných zdrojů v oku (zjednodušený kruhový kernel; F1: FFT model Ritschel 2009)
   var glare = vec3f(0.0);

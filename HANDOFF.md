@@ -95,6 +95,15 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   růstovými trhlinami (simulace praskání kůry při tloustnutí, Lefebvre & Neyret 2002), listy podle
   fylotaxe a skutečných počtů (např. Terminalia ~10⁴–10⁵ listů). Uživatel také poslal video
   youtube.com/watch?v=xCqJioLuFd8 (voda) – nepodařilo se načíst (limit), pravděpodobně demo Swash.
+- 23:48 uživatel: „chci aby projekt vypadal stejně jako ten z GitHubu (Swash), převezmi z něj vše potřebné pro
+  modely, materiály a vodu“. Převzato: schéma vody (water_sim.wgsl), CAS doostření (post.wgsl), stíny reliéfu
+  písku (shadeTerrain). Swash je three.js/WebGPU s jinou architekturou; jeho kameny jsou skeny Poly Haven
+  (CC0) upravené v Blenderu – projekt Terra má pravidlo bez ručně modelovaných assetů, proto NEpřevzaty.
+  Stromy ve Swash generuje TreeGen Studio (github.com/samg-coder/ProcThreeTree, MIT) – procedurální růst
+  stromů s mapami kůry a listů: prostudovat pro systém růstu stromů. Dál k převzetí: pěna (render/foam
+  foamBake.wgsl – pečená krajka s otvory unášená proudem), materiál vody (render/materials/water.wgsl:
+  stín čela vlny water_shade, modulace vlnek), materiál písku (materials/sand.wgsl: zakrytí oblohy
+  reliéfem bed_enclosure), spray (render/spray), podvodní pohled (render/underwater), sky LUT.
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.

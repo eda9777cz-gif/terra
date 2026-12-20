@@ -1550,6 +1550,25 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     if (shadow > 0.01) { shadow *= plantShadow(p + n * 0.05, L) * vegShadow(p + n * 0.1); }
     if (shadow > 0.01) { shadow *= boulderShadow(p + n * 0.05, L); }
   }
+  // stíny drobného reliéfu písku (otisky, valy, krátery, čeřiny) – pochod ke slunci po skutečném povrchu
+  // (podle bed_sunShadow ze Swash): bez nich stopy zblízka nemají hloubku
+  if (shadow > 0.01 && camdN < 14.0 && sandMoist(p.xz) >= 0.0) {
+    let across = length(L.xz);
+    if (across > 0.02) {
+      let dir = L.xz / across;
+      let rise = L.y / across;
+      let jt = ign(5.0);
+      let base = p.y;
+      var blk = 0.0;
+      for (var k = 1; k <= 8; k++) {
+        let d = 0.01 * (f32(k) + jt) * (f32(k) + jt);
+        let q = p.xz + dir * d;
+        let gq = th(q) + sandH(q);
+        blk = max(blk, smoothstep(0.0, 0.004 + 0.02 * d, gq - base - d * rise));
+      }
+      shadow *= 1.0 - blk * (1.0 - smoothstep(9.0, 14.0, camdN));
+    }
+  }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
   var ambE = g.sky_amb.rgb;
