@@ -205,6 +205,30 @@ fn tnormal(xz: vec2f) -> vec3f {
   return normalize(vec3f(-hx, 2.0 * e, -hz));
 }
 
+// Mikrogeometrie písku (skutečný reliéf zblízka): větrné čeřiny s asymetrickým profilem
+// (pozvolná návětrná a strmá závětrná strana, vlnová délka ~10 cm, výška ~7 mm, rozvětvené
+// fázovým šumem) a drobné nerovnosti zrn. Na skále a pod hlubší vodou se neuplatní.
+fn microH(p: vec2f) -> f32 {
+  let wd = vec2f(0.765, 0.644); // převládající pasát
+  let along = dot(p, wd);
+  let warp = noise2(p * 1.3) * 0.6 + noise2(p * 4.1) * 0.15;
+  let f = fract(along / 0.1 + warp * 3.0);
+  let prof = select(f / 0.72, (1.0 - f) / 0.28, f > 0.72);
+  let rip = (prof - 0.5) * 0.007 * (0.4 + 0.6 * noise2(p * 0.7 + 5.0));
+  let bumps = (noise2(p * 18.0) - 0.5) * 0.003 + (noise2(p * 55.0) - 0.5) * 0.0012;
+  return rip + bumps;
+}
+// výška terénu včetně mikrogeometrie (váha `w` podle vzdálenosti) a deformace písku (stopy, nory)
+fn thd(xz: vec2f, w: f32) -> f32 {
+  let t2 = terr(xz);
+  var h = t2.x;
+  if (w > 0.0) {
+    h += w * microH(xz) * (1.0 - smoothstep(0.2, 0.5, t2.y));
+    h += sandDeform(xz).x;
+  }
+  return h;
+}
+
 fn traceTerrain(ro: vec3f, rd: vec3f, tmax: f32) -> f32 {
   var t = 0.0;
   if (ro.y > TERRAIN_TOP) {
@@ -216,19 +240,22 @@ fn traceTerrain(ro: vec3f, rd: vec3f, tmax: f32) -> f32 {
     if (t > tmax) { return -1.0; }
     let p = ro + rd * t;
     if (rd.y > 0.0 && p.y > TERRAIN_TOP) { return -1.0; }
-    let h = p.y - th(p.xz);
+    // zblízka (do ~12 m od kamery) skutečná mikrogeometrie a otisky v písku
+    let cd = length(p - g.cam_pos.xyz);
+    let w = 1.0 - smoothstep(7.0, 12.0, cd);
+    let h = p.y - thd(p.xz, w);
     if (h < 0.0) {
       var a = lt;
       var b = t;
-      for (var k = 0; k < 7; k++) {
+      for (var k = 0; k < 8; k++) {
         let m = (a + b) * 0.5;
         let pm = ro + rd * m;
-        if (pm.y - th(pm.xz) < 0.0) { b = m; } else { a = m; }
+        if (pm.y - thd(pm.xz, w) < 0.0) { b = m; } else { a = m; }
       }
       return b;
     }
     lt = t;
-    t += max(h * 0.4, 0.015 + t * 0.0015);
+    t += max(h * 0.4, select(0.015 + t * 0.0015, 0.004 + t * 0.001, w > 0.0 && h < 0.05));
   }
   return -1.0;
 }
@@ -683,11 +710,12 @@ fn boulderSDF(i: u32, wp: vec3f, detail: bool) -> f32 {
   let k0 = length(lp / r);
   let k1 = length(lp / (r * r));
   var d = k0 * (k0 - 1.0) / max(k1, 1e-5);
-  for (var k = 0; k < 6; k++) {
+  // 9 lomových ploch blízko středu -> hranatý blok s ostřejšími hranami (jako odlomený čedič)
+  for (var k = 0; k < 9; k++) {
     let fk = f32(k) * 3.0;
-    let n = normalize(vec3f(bhash(sc.w, fk) * 2.0 - 1.0, bhash(sc.w, fk + 1.0) * 1.6 - 0.4, bhash(sc.w, fk + 2.0) * 2.0 - 1.0));
-    let off = (0.62 + 0.25 * bhash(sc.w, f32(k) + 40.0)) * dot(abs(n), r);
-    d = smax(d, dot(lp, n) - off, 0.06 * a.w);
+    let n = normalize(vec3f(bhash(sc.w, fk) * 2.0 - 1.0, bhash(sc.w, fk + 1.0) * 1.8 - 0.5, bhash(sc.w, fk + 2.0) * 2.0 - 1.0));
+    let off = (0.48 + 0.24 * bhash(sc.w, f32(k) + 40.0)) * dot(abs(n), r);
+    d = smax(d, dot(lp, n) - off, 0.03 * a.w);
   }
   if (detail && d < 0.25 * a.w) {
     let q = lp / a.w;
@@ -697,8 +725,8 @@ fn boulderSDF(i: u32, wp: vec3f, detail: bool) -> f32 {
     let c = abs(noise3(q * 1.6 + sc.w * 3.1) - 0.5);
     d += (1.0 - smoothstep(0.0, 0.025, c)) * 0.025 * a.w;
     // póry (vezikuly čediče) – drobné důlky
-    let v = noise3(q * 22.0 + sc.w);
-    d += smoothstep(0.72, 0.85, v) * 0.006 * a.w;
+    let v = noise3(q * 70.0 + sc.w);
+    d += smoothstep(0.8, 0.9, v) * 0.003 * a.w;
   }
   return d * 0.8;
 }
@@ -786,8 +814,8 @@ fn shadeBoulder(p: vec3f, rd: vec3f, i: u32) -> vec3f {
   var albedo = mix(vec3f(0.07, 0.068, 0.065), vec3f(0.13, 0.12, 0.11), fbm3(q * 4.0 + sc.w, 3));
   albedo = mix(albedo, vec3f(0.16, 0.10, 0.06), smoothstep(0.55, 0.75, fbm3(q * 1.5 + sc.w * 2.0, 3)) * 0.5);
   albedo *= 0.85 + 0.3 * noise3(q * 60.0);
-  let pore = smoothstep(0.72, 0.85, noise3(q * 22.0 + sc.w));
-  albedo *= 1.0 - 0.6 * pore;
+  let pore = smoothstep(0.8, 0.9, noise3(q * 70.0 + sc.w));
+  albedo *= 1.0 - 0.45 * pore;
   // přílivová zóna: řasy a sinice (zelenohnědé až černé), nahoře lišejníkové krusty (bělavé, oranžové)
   let tidal = 1.0 - smoothstep(0.2, 0.9, hw);
   let algae = tidal * smoothstep(0.35, 0.6, fbm3(q * 6.0 + 3.0, 3));
@@ -1185,7 +1213,17 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let e = 0.08;
   let rip = vec2f(noise2(p.xz * vec2f(1.6, 0.7) + 2.0) - noise2(p.xz * vec2f(1.6, 0.7) + vec2f(2.0 + e, 2.0)),
                   noise2(p.xz * 3.1) - noise2(p.xz * 3.1 + vec2f(0.0, e)));
-  n = normalize(n + vec3f(rip.x, 0.0, rip.y) * (0.6 * (1.0 - rock) + 0.25 * rock));
+  // zblízka: normála ze skutečné mikrogeometrie (stejná funkce jako v ray marchi), dál vlnky
+  let camdN = length(p - g.cam_pos.xyz);
+  let wN = 1.0 - smoothstep(7.0, 12.0, camdN);
+  n = normalize(n + vec3f(rip.x, 0.0, rip.y) * (0.6 * (1.0 - rock) + 0.25 * rock) * (1.0 - wN));
+  if (wN > 0.0) {
+    let em = 0.006;
+    let sm = 1.0 - smoothstep(0.2, 0.5, rock);
+    let mx = (microH(p.xz + vec2f(em, 0.0)) - microH(p.xz - vec2f(em, 0.0))) / (2.0 * em);
+    let mz = (microH(p.xz + vec2f(0.0, em)) - microH(p.xz - vec2f(0.0, em))) / (2.0 * em);
+    n = normalize(n + vec3f(-mx, 0.0, -mz) * wN * sm);
+  }
   // stopy v písku: normála z gradientu deformace, uvnitř otisku stín stěn (okluze)
   let sd = sandDeform(p.xz);
   n = normalize(n + vec3f(-sd.y, 0.0, -sd.z));

@@ -52,9 +52,9 @@ impl Boulder {
         let k0 = (lp / r).length();
         let k1 = (lp / (r * r)).length();
         let mut d = k0 * (k0 - 1.0) / k1.max(1e-5);
-        for k in 0..6 {
-            let n = glam::Vec3::new(bh(self.seed, k as f32 * 3.0) * 2.0 - 1.0, bh(self.seed, k as f32 * 3.0 + 1.0) * 1.6 - 0.4, bh(self.seed, k as f32 * 3.0 + 2.0) * 2.0 - 1.0).normalize_or_zero();
-            let off = (0.62 + 0.25 * bh(self.seed, k as f32 + 40.0)) * (n.abs().dot(r));
+        for k in 0..9 {
+            let n = glam::Vec3::new(bh(self.seed, k as f32 * 3.0) * 2.0 - 1.0, bh(self.seed, k as f32 * 3.0 + 1.0) * 1.8 - 0.5, bh(self.seed, k as f32 * 3.0 + 2.0) * 2.0 - 1.0).normalize_or_zero();
+            let off = (0.48 + 0.24 * bh(self.seed, k as f32 + 40.0)) * (n.abs().dot(r));
             d = d.max(lp.dot(n) - off);
         }
         d
