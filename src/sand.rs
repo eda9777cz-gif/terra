@@ -222,6 +222,44 @@ impl Sand {
         self.dirty = true;
     }
 
+    /// Ústí nory kraba: úzká hluboká díra (průměr ~ šířka krunýře) a vějíř vyhrabaného písku na
+    /// jednu stranu (krabi vynášejí písek z nory a odhazují ho do strany).
+    pub fn burrow(&mut self, terrain: &Terrain, at: Vec3, width: f32, fan_dir: Vec2) {
+        let r = width * 0.6;
+        let half = (N / 2) as i64;
+        let reach = r * 6.0;
+        let (cx0, cz0) = (((at.x - reach) / CELL).floor() as i64, ((at.z - reach) / CELL).floor() as i64);
+        let (cx1, cz1) = (((at.x + reach) / CELL).ceil() as i64, ((at.z + reach) / CELL).ceil() as i64);
+        let fd = fan_dir.normalize_or_zero();
+        for cz in cz0..=cz1 {
+            for cx in cx0..=cx1 {
+                if (cx - self.center.0).abs() >= half - 1 || (cz - self.center.1).abs() >= half - 1 {
+                    continue;
+                }
+                let p = Vec2::new((cx as f32 + 0.5) * CELL - at.x, (cz as f32 + 0.5) * CELL - at.z);
+                let d = p.length();
+                let i = Self::idx(cx, cz);
+                if d < r * 1.4 {
+                    // díra: strmé stěny, dno mimo dohled (mapa drží jen mělkou část)
+                    self.h[i] = self.h[i].min(-0.07 * (1.0 - (d / (r * 1.4)).powi(4)));
+                } else {
+                    // vějíř vyhrabaného písku: na straně `fan_dir`, nejvyšší ~3 cm
+                    let along = p.dot(fd);
+                    let lat = (p - fd * along).length();
+                    if along > 0.0 && along < reach && lat < reach * 0.6 * (along / reach + 0.3) {
+                        let k = (1.0 - along / reach) * (1.0 - lat / (reach * 0.6 * (along / reach + 0.3)));
+                        self.h[i] = self.h[i].max(0.03 * k * k);
+                    }
+                }
+                self.active.push((cx, cz));
+                self.dirty_rows[wrap(cz)] = true;
+            }
+        }
+        // stěny nory se nesesypou: krab je zpevňuje a písek v hloubce je vlhký (kapilární soudržnost)
+        let _ = terrain;
+        self.dirty = true;
+    }
+
     /// Sesuv: přebytek sklonu nad úhlem vnitřního tření se přesype k nižšímu sousedovi.
     fn relax(&mut self, terrain: &Terrain, (x0, z0, x1, z1): (i64, i64, i64, i64), rain: f32, iters: u32) {
         for _ in 0..iters {

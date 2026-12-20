@@ -1008,7 +1008,8 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   // stopy v písku: normála z gradientu deformace, uvnitř otisku stín stěn (okluze)
   let sd = sandDeform(p.xz);
   n = normalize(n + vec3f(-sd.y, 0.0, -sd.z));
-  let printAO = 1.0 - clamp(-sd.x * 12.0, 0.0, 0.35);
+  // hluboká úzká díra (nora kraba) je uvnitř téměř černá – světlo se do ní nedostane
+  let printAO = (1.0 - clamp(-sd.x * 12.0, 0.0, 0.35)) * (1.0 - 0.88 * smoothstep(0.035, 0.065, -sd.x));
 
   let slope = 1.0 - n.y;
   let nz = fbm2(p.xz * 0.35, 3);
@@ -1051,7 +1052,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   }
   // čerstvě rozrytý písek ve stopě je vlhčí a tmavší (vlhkost zpod povrchu)
   let dug = clamp(-sd.x * 25.0, 0.0, 1.0) * (1.0 - wet);
-  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), max(wet, dug * 0.35)) * printAO;
+  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), max(wet, dug * 0.35));
   // pokryv půdy podle rozmístěné vegetace (eco::Vegetation::ground_map)
   let gc = textureSampleLevel(groundTex, skySamp, p.xz / g.world.x + 0.5, 0.0);
   // pokryvnost = podíl plochy: skvrny vzniknou prahováním šumu tak, aby zabraly právě daný podíl
@@ -1079,7 +1080,9 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   var albedo = mix(sand, soil, soilAmt);
   albedo = mix(albedo, litter, litterAmt);
   albedo = mix(albedo, creep, creepAmt);
-  albedo = mix(albedo, grass, grassAmt);
+  albedo = mix(albedo, grass, grassAmt * (1.0 - smoothstep(0.02, 0.05, -sd.x)));
+  // stěny stop a nor zastíní okolní světlo (platí pro písek i porost)
+  albedo *= printAO;
   albedo = mix(albedo, rockCol, max(rock, steep));
   let under = p.y < waterLevel - 0.05;
   if (under) {

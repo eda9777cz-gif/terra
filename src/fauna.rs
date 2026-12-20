@@ -134,6 +134,8 @@ pub struct Crab {
     pub seed: u32,
     pub big_right: bool,
     pub wet: f32,
+    /// ústí nory je otištěné do mapy deformace písku
+    pub stamped: bool,
 }
 
 fn hash(a: i32, b: i32, k: u32) -> f32 {
@@ -220,6 +222,7 @@ impl Fauna {
                         seed: (hash(cell.0, cell.1, 60 + k as u32) * 1e6) as u32,
                         big_right: hash(cell.0, cell.1, 70 + k as u32) > 0.5,
                         wet: 1.0,
+                        stamped: false,
                     });
                 }
             }
@@ -323,6 +326,25 @@ impl Fauna {
             c.phase += dt * freq * std::f32::consts::TAU;
         }
         self.crabs = crabs;
+    }
+
+    /// Otiskne ústí nor do deformace písku v okolí hráče (a znovu, když se nora vrátí do okna).
+    pub fn stamp_burrows(&mut self, sand: &mut crate::sand::Sand, terrain: &Terrain, player: Vec3) {
+        let win = crate::sand::N as f32 * crate::sand::CELL * 0.5;
+        for c in self.crabs.iter_mut() {
+            let d = Vec3::new(c.burrow.x - player.x, 0.0, c.burrow.z - player.z).length();
+            if d > win * 0.95 {
+                c.stamped = false;
+            } else if !c.stamped && d < win * 0.85 {
+                // vějíř směrem z kopce (krab vynáší písek dolů po svahu)
+                let gx = terrain.height_at(c.burrow.x + 0.3, c.burrow.z) - terrain.height_at(c.burrow.x - 0.3, c.burrow.z);
+                let gz = terrain.height_at(c.burrow.x, c.burrow.z + 0.3) - terrain.height_at(c.burrow.x, c.burrow.z - 0.3);
+                let fan = glam::Vec2::new(-gx, -gz);
+                let fan = if fan.length() < 1e-4 { glam::Vec2::new(c.heading.cos(), c.heading.sin()) } else { fan };
+                sand.burrow(terrain, c.burrow, c.width, fan);
+                c.stamped = true;
+            }
+        }
     }
 
     /// Síť všech viditelných krabů (světové souřadnice).
@@ -460,7 +482,7 @@ mod normaly {
     #[test]
     fn normaly_krunyre_miri_ven() {
         let t = Terrain::generate(7, 1024.0, 256);
-        let c = Crab { cell: (0, 0), pos: Vec3::new(0.0, 5.0, 0.0), burrow: Vec3::ZERO, heading: 0.3, width: 0.04, state: CrabState::Wander, timer: 0.0, target: Vec3::ZERO, speed: 0.0, phase: 0.0, seed: 1, big_right: true, wet: 1.0 };
+        let c = Crab { cell: (0, 0), pos: Vec3::new(0.0, 5.0, 0.0), burrow: Vec3::ZERO, heading: 0.3, width: 0.04, state: CrabState::Wander, timer: 0.0, target: Vec3::ZERO, speed: 0.0, phase: 0.0, seed: 1, big_right: true, wet: 1.0, stamped: false };
         let mut m = PlantMesh::default();
         crab_mesh(&mut m, &c, &t);
         let center = c.pos + Vec3::Y * 0.022;

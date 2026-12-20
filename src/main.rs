@@ -178,9 +178,16 @@ fn headless(args: &Args) {
     for _ in 0..1200 {
         world.fauna.step(1.0 / 30.0, &world.terrain, pos + Vec3::new(18.0, 0.0, 18.0), 0.0, -0.3);
     }
+    world.sand.recenter(pos);
+    world.fauna.stamp_burrows(&mut world.sand, &world.terrain, pos);
+    let rows = world.sand.take_dirty_rows();
+    r.upload_sand(&world.sand, &rows);
     let near: Vec<_> = world.fauna.crabs.iter().filter(|c| c.state != fauna::CrabState::InBurrow).map(|c| ((c.pos - pos).length(), c.pos)).collect();
     if let Some(n) = near.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) {
         log::info!("nejblizsi krab {:.1} m: {:?}", n.0, n.1);
+    }
+    if let Some(c) = world.fauna.crabs.iter().filter(|c| c.stamped).min_by(|a, b| (a.burrow - pos).length().partial_cmp(&(b.burrow - pos).length()).unwrap()) {
+        log::info!("nejblizsi nora: {:?}", c.burrow);
     }
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shot"),
@@ -402,6 +409,7 @@ impl App {
             let ps = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length();
             let sun_y = self.world.sky.sun_dir.y;
             self.world.fauna.step(step, &self.world.terrain, self.player.pos, ps, sun_y);
+            self.world.fauna.stamp_burrows(&mut self.world.sand, &self.world.terrain, self.player.pos);
             self.acc -= step;
         }
         self.world.sand.recenter(self.player.pos);
