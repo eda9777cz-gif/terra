@@ -104,16 +104,31 @@ impl Player {
         } else {
             self.on_ground = self.pos.y - g < 0.05;
         }
-        // kolize s kmeny palem (válec u paty kmene)
+        // kolize s kmeny palem podél zakřivené osy kmene po celé výšce
+        // (stejná osa jako SDF v scene.wgsl: posun = lean * ty² * h, poloměr 0.21·(1 − 0.38·ty))
         for p in palms {
-            let dx = self.pos.x - p.base[0];
-            let dz = self.pos.z - p.base[2];
+            let ty = (self.pos.y - p.base[1]) / p.height;
+            if !(-0.05..=1.0).contains(&ty) {
+                continue;
+            }
+            let t = ty.clamp(0.0, 1.0);
+            let cx = p.base[0] + p.lean[0] * t * t * p.height;
+            let cz = p.base[2] + p.lean[1] * t * t * p.height;
+            let dx = self.pos.x - cx;
+            let dz = self.pos.z - cz;
             let d2 = dx * dx + dz * dz;
-            let r = 0.55;
-            if d2 < r * r && d2 > 1e-6 && self.pos.y < p.base[1] + p.height * 0.3 {
-                let d = d2.sqrt();
-                self.pos.x = p.base[0] + dx / d * r;
-                self.pos.z = p.base[2] + dz / d * r;
+            let r = 0.21 * (1.0 - 0.38 * t) + 0.05 * (1.0 - (t / 0.12).min(1.0)) + 0.35;
+            if d2 < r * r {
+                let d = d2.sqrt().max(1e-4);
+                let (nx, nz) = if d2 > 1e-8 { (dx / d, dz / d) } else { (1.0, 0.0) };
+                self.pos.x = cx + nx * r;
+                self.pos.z = cz + nz * r;
+                // zrušit složku rychlosti směrem do kmene
+                let vn = self.vel.x * nx + self.vel.z * nz;
+                if vn < 0.0 {
+                    self.vel.x -= vn * nx;
+                    self.vel.z -= vn * nz;
+                }
             }
         }
         // hranice světa

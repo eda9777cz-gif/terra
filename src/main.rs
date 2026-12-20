@@ -236,6 +236,12 @@ impl App {
             match code {
                 KeyCode::Escape => self.grab(false),
                 KeyCode::KeyF => self.player.fly = !self.player.fly,
+                KeyCode::F11 => {
+                    if let Some(g) = &self.gfx {
+                        let full = g.window.fullscreen().is_some();
+                        g.window.set_fullscreen(if full { None } else { Some(winit::window::Fullscreen::Borderless(None)) });
+                    }
+                }
                 KeyCode::KeyT => self.fast_time = !self.fast_time,
                 KeyCode::Digit1 => self.world.weather_target = 0,
                 KeyCode::Digit2 => self.world.weather_target = 1,
@@ -342,7 +348,13 @@ impl ApplicationHandler for App {
             return;
         }
         let window = Arc::new(
-            el.create_window(Window::default_attributes().with_title("Terra F0").with_inner_size(winit::dpi::LogicalSize::new(1600, 900)))
+            el.create_window(
+                Window::default_attributes()
+                    .with_title("Terra F0")
+                    .with_inner_size(winit::dpi::LogicalSize::new(1600, 900))
+                    // okno přes celou obrazovku bez rámečku (F11 přepne do okna)
+                    .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None))),
+            )
                 .unwrap(),
         );
         let instance =

@@ -772,3 +772,58 @@ impl Vegetation {
         }
     }
 }
+
+impl Vegetation {
+    /// Mapa pokryvu půdy pro renderer terénu (`field_n`², RGBA8):
+    /// r = trávy, šáchory a byliny, g = plazivky a liány na písku, b = opad a stín pod korunami,
+    /// a = vlhkost půdy (DOČASNÉ pole stanoviště).
+    pub fn ground_map(&self, flora: &Flora) -> Vec<[u8; 4]> {
+        let n = self.field_n;
+        let res = self.field_res;
+        let org = -self.site.size * 0.5;
+        let mut grass = vec![0.0f32; n * n];
+        let mut creep = vec![0.0f32; n * n];
+        for f in &self.fields {
+            let kind = flora.species[f.species as usize].form.kind;
+            let dst = match kind {
+                FormKind::Grass | FormKind::Sedge | FormKind::Herb | FormKind::Fern => &mut grass,
+                FormKind::Creeper | FormKind::Liana => &mut creep,
+                _ => continue, // mořské trávy a řasy kreslí voda (TODO)
+            };
+            for (d, &c) in dst.iter_mut().zip(&f.cover) {
+                // pokryvnosti se skládají jako nezávislé vrstvy
+                *d = 1.0 - (1.0 - *d) * (1.0 - c as f32 / 255.0);
+            }
+        }
+        let mut litter = vec![0.0f32; n * n];
+        for p in &self.instances {
+            let cx = p.pos[0] + p.lean[0] * p.height;
+            let cz = p.pos[2] + p.lean[1] * p.height;
+            let r = p.crown_radius * 1.15;
+            let x0 = (((cx - r - org) / res).floor().max(0.0)) as usize;
+            let x1 = (((cx + r - org) / res).ceil() as usize).min(n - 1);
+            let z0 = (((cz - r - org) / res).floor().max(0.0)) as usize;
+            let z1 = (((cz + r - org) / res).ceil() as usize).min(n - 1);
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let wx = org + (x as f32 + 0.5) * res;
+                    let wz = org + (z as f32 + 0.5) * res;
+                    let d2 = ((wx - cx).powi(2) + (wz - cz).powi(2)) / (r * r);
+                    if d2 < 1.0 {
+                        let i = z * n + x;
+                        litter[i] = 1.0 - (1.0 - litter[i]) * (1.0 - 0.8 * (1.0 - d2));
+                    }
+                }
+            }
+        }
+        (0..n * n)
+            .map(|i| {
+                let x = org + ((i % n) as f32 + 0.5) * res;
+                let z = org + ((i / n) as f32 + 0.5) * res;
+                let m = self.site.site(x, z).moisture;
+                let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                [q(grass[i]), q(creep[i]), q(litter[i]), q(m)]
+            })
+            .collect()
+    }
+}

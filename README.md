@@ -40,6 +40,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | [ a ] | maximální interní rozlišení (výchozí 67 % + TAA) |
 | R | zapnout/vypnout dynamické rozlišení (výchozí zapnuto) |
 | Esc | uvolnit myš (klik ji zase zachytí) |
+| F11 | přepnout okno přes celou obrazovku / okno (výchozí: celá obrazovka bez rámečku) |
 
 V titulku okna je FPS, čas snímku, **skutečný čas GPU** (timestamp queries), denní doba, počasí a interní rozlišení.
 Každé 3 s se do konzole vypíšou časy jednotlivých průchodů GPU (oceán, obloha, scéna, TAA, výstup).

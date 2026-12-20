@@ -187,6 +187,29 @@ impl Renderer {
             wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
         );
         let terrain_view = terrain_tex.create_view(&Default::default());
+        // pokryv půdy ze systému rostlin (tráva, plazivky, opad, vlhkost) – RGBA8
+        let (gn, gdata) = match (&world.vegetation, &world.flora) {
+            (Some(v), Some(f)) => (v.field_n as u32, v.ground_map(f)),
+            _ => (1, vec![[0u8; 4]]),
+        };
+        let ground_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pokryv pudy"),
+            size: wgpu::Extent3d { width: gn, height: gn, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &ground_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&gdata),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(gn * 4), rows_per_image: Some(gn) },
+            wgpu::Extent3d { width: gn, height: gn, depth_or_array_layers: 1 },
+        );
+        let ground_view = ground_tex.create_view(&Default::default());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -298,6 +321,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 6, resource: palm_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 7, resource: grid_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 8, resource: stone_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&ground_view) },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {

@@ -11,6 +11,8 @@
 @group(0) @binding(6) var<storage, read> palms: array<vec4f>;
 @group(0) @binding(7) var<storage, read> palmCells: array<u32>;
 @group(0) @binding(8) var<storage, read> stones: array<vec4f, 64>;
+// pokryv půdy ze systému rostlin: r = trávy, g = plazivky, b = opad pod korunami, a = vlhkost
+@group(0) @binding(9) var groundTex: texture_2d<f32>;
 
 const FAR: f32 = 60000.0;
 const TERRAIN_TOP: f32 = 45.0;
@@ -159,6 +161,8 @@ fn terrainShadow(p: vec3f, L: vec3f) -> f32 {
 const PG: i32 = 32;
 const PCS: f32 = 32.0;
 const PPC: u32 = 8u; // 1 + 7 indexů na buňku
+// horní hranice vrstvy palem: terén do ~45 m + palma 13 m + koruna
+const PALM_TOP: f32 = 64.0;
 
 // x = vzdálenost, y = materiál (1 kmen, 2 list, 3 kokos)
 fn palmSDF(q: vec3f, h: f32, lean: vec2f, seed: f32, flen: f32) -> vec2f {
@@ -230,10 +234,10 @@ fn tracePalms(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec3f {
   var t1 = tmax;
   if (abs(rd.y) > 1e-5) {
     let ta = (-1.0 - ro.y) / rd.y;
-    let tb = (20.0 - ro.y) / rd.y;
+    let tb = (PALM_TOP - ro.y) / rd.y;
     t0 = max(t0, min(ta, tb));
     t1 = min(t1, max(ta, tb));
-  } else if (ro.y < -1.0 || ro.y > 20.0) {
+  } else if (ro.y < -1.0 || ro.y > PALM_TOP) {
     return vec3f(-1.0, 0.0, 0.0);
   }
   if (t0 >= t1) { return vec3f(-1.0, 0.0, 0.0); }
@@ -580,10 +584,23 @@ fn hg(mu: f32, k: f32) -> f32 {
   return (1.0 - k * k) / (4.0 * PI * pow(1.0 + k * k - 2.0 * k * mu, 1.5));
 }
 // rgb = rozptýlený jas mraků, a = propustnost
-fn clouds(ro: vec3f, rd: vec3f, jit: f32) -> vec4f {
-  if (rd.y < 0.015 || g.sky_amb.w < 0.01) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-  let t0 = (CLOUD_BASE - ro.y) / rd.y;
-  let t1 = min((CLOUD_TOP - ro.y) / rd.y, t0 + 14000.0);
+// Průsečík paprsku s vrstvou mraků pro libovolnou výšku kamery (pod, uvnitř i nad vrstvou),
+// pochod končí nejpozději v `tmax` (zásah terénu nebo vody).
+fn clouds(ro: vec3f, rd: vec3f, jit: f32, tmax: f32) -> vec4f {
+  if (g.sky_amb.w < 0.01) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  var t0 = 0.0;
+  var t1 = 0.0;
+  if (abs(rd.y) < 1e-4) {
+    if (ro.y < CLOUD_BASE || ro.y > CLOUD_TOP) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    t1 = 14000.0;
+  } else {
+    let ta = (CLOUD_BASE - ro.y) / rd.y;
+    let tb = (CLOUD_TOP - ro.y) / rd.y;
+    t0 = max(min(ta, tb), 0.0);
+    t1 = max(ta, tb);
+  }
+  t1 = min(t1, min(tmax, t0 + 14000.0));
+  if (t1 <= t0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let steps = 40;
   let dt = (t1 - t0) / f32(steps);
   let L = g.sun_dir.xyz;
@@ -615,7 +632,12 @@ fn clouds(ro: vec3f, rd: vec3f, jit: f32) -> vec4f {
     }
     t += dt;
   }
-  let fade = exp(-t0 / 28000.0);
+  // kamera uvnitř vrstvy a paprsek téměř vodorovně: za koncem pochodu pokračuje mrak (bez světlého pruhu)
+  if (ro.y > CLOUD_BASE && ro.y < CLOUD_TOP && t1 >= t0 + 13999.0) {
+    S += T * (g.sky_amb.rgb / PI * 0.7 + g.sun_e.rgb * 0.02);
+    T = 0.0;
+  }
+  let fade = exp(-t0 / 28000.0); // t0 >= 0, takže fade je v 0..1
   return vec4f(S * fade, mix(1.0, T, fade));
 }
 fn cloudShadow(p: vec3f) -> f32 {
@@ -650,13 +672,34 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let nz = fbm2(p.xz * 0.35, 3);
   let sandDry = mix(vec3f(0.46, 0.39, 0.29), vec3f(0.56, 0.48, 0.36), nz);
   let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), wet);
-  let grassAmt = smoothstep(2.6, 4.2, p.y) * smoothstep(0.35, 0.15, slope) * smoothstep(0.35, 0.6, fbm2(p.xz * 0.08, 3) + 0.15);
-  let grass = mix(vec3f(0.16, 0.23, 0.07), vec3f(0.33, 0.31, 0.13), fbm2(p.xz * 0.5, 2));
+  // pokryv půdy podle rozmístěné vegetace (eco::Vegetation::ground_map)
+  let gc = textureSampleLevel(groundTex, skySamp, p.xz / g.world.x + 0.5, 0.0);
+  // pokryvnost = podíl plochy: skvrny vzniknou prahováním šumu tak, aby zabraly právě daný podíl
+  // jemný šum okrajů (pole má buňku 4 m): trsy a mezery mezi nimi na decimetrové škále
+  let fine = noise2(p.xz * 6.0) * 0.14 + noise2(p.xz * 23.0) * 0.07 - 0.1;
+  let nG = fbm2(p.xz * 0.45, 4) + fine;
+  let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope);
+  // trávy atolů (Lepturus, Sporobolus) jsou šedozelené, místy suché
+  let grass = mix(vec3f(0.13, 0.17, 0.08), vec3f(0.27, 0.27, 0.15), fbm2(p.xz * 0.5, 2)) * (0.8 + 0.35 * noise2(p.xz * 40.0));
+  // plazivky (Ipomoea, Vigna) – trsy listů na písku
+  let nC = fbm2(p.xz * 1.1 + 7.0, 3) + fine;
+  let creepAmt = smoothstep(1.0 - gc.g - 0.05, 1.0 - gc.g + 0.05, nC * 1.15 - 0.05);
+  let creep = mix(vec3f(0.05, 0.11, 0.025), vec3f(0.10, 0.16, 0.045), noise2(p.xz * 4.0));
+  // opad listů pod korunami (hnědý, místy vlhký a tmavý)
+  let nL = fbm2(p.xz * 0.9 + 3.0, 3) + fine * 0.6;
+  let litterAmt = smoothstep(1.0 - gc.b - 0.1, 1.0 - gc.b + 0.1, nL * 1.1);
+  let litter = mix(vec3f(0.20, 0.14, 0.08), vec3f(0.34, 0.25, 0.14), noise2(p.xz * 2.5)) * (1.0 - 0.3 * gc.a);
+  // vnitrozemská hlína (nad hřbetem pláže)
+  let soilAmt = smoothstep(3.0, 7.0, p.y) * (1.0 - wet);
+  let soil = mix(vec3f(0.24, 0.18, 0.12), vec3f(0.31, 0.24, 0.16), nz) * (1.0 - 0.25 * smoothstep(0.5, 1.0, gc.a));
   let lich = smoothstep(0.58, 0.66, fbm2(p.xz * 2.6 + p.y * 1.3, 4));
   var rockCol = mix(vec3f(0.42, 0.39, 0.35), vec3f(0.12, 0.11, 0.10), lich * 0.85);
   rockCol *= mix(1.0, 0.55, wet);
   let steep = smoothstep(0.45, 0.7, slope) * smoothstep(1.5, 3.5, p.y);
-  var albedo = mix(sand, grass, grassAmt);
+  var albedo = mix(sand, soil, soilAmt);
+  albedo = mix(albedo, litter, litterAmt);
+  albedo = mix(albedo, creep, creepAmt);
+  albedo = mix(albedo, grass, grassAmt);
   albedo = mix(albedo, rockCol, max(rock, steep));
   let under = p.y < waterLevel - 0.05;
   if (under) {
@@ -755,7 +798,7 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
   if (t > 0.0) {
     return fog(shadeTerrain(p + r * t, r, 0.0), t, r, sky(r, false));
   }
-  let cl = clouds(p, r, 0.5);
+  let cl = clouds(p, r, 0.5, 1e9);
   return sk * cl.a + cl.rgb;
 }
 
@@ -860,9 +903,23 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   } else if (tw > 0.0) {
     dist = tw;
     col = fog(shadeWater(ro + rd * tw, rd, tw), tw, rd, skyc);
+  } else if (rd.y < 0.0) {
+    // paprsek dolů bez zásahu (moře za dosahem trasování z výšky): odraz oblohy s Fresnelem
+    let mr = vec3f(rd.x, -rd.y, rd.z);
+    let F = 0.02 + 0.98 * pow(1.0 - max(-rd.y, 0.0), 5.0);
+    col = sky(mr, false) * F * (1.0 - 0.85 * g.sky_amb.w) + g.sky_amb.rgb / PI * 0.03 * (1.0 - F);
+    let cl = clouds(ro, rd, jit, 1e9);
+    col = col * cl.a + cl.rgb;
   } else {
-    let cl = clouds(ro, rd, jit);
+    let cl = clouds(ro, rd, jit, 1e9);
     col = sky(rd, true) * cl.a + cl.rgb;
   }
-  return vec4f(min(col, vec3f(60000.0)), min(dist, FAR));
+  // kamera nad spodní hranicí mraků: mraky leží mezi kamerou a povrchem
+  if (dist < FAR && ro.y > CLOUD_BASE - 50.0) {
+    let cl = clouds(ro, rd, jit, dist);
+    col = col * cl.a + cl.rgb;
+  }
+  // ochrana HDR bufferu (fp16): žádné NaN, záporné ani nekonečné hodnoty
+  if (any(col != col)) { col = vec3f(0.0); }
+  return vec4f(clamp(col, vec3f(0.0), vec3f(60000.0)), min(dist, FAR));
 }

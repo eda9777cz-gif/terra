@@ -253,3 +253,15 @@ fn diagnostika_poli() {
         println!("zona {:<14} {:>7} buněk > 0.5", z.id, c);
     }
 }
+
+#[test]
+#[ignore]
+fn diagnostika_pokryvu() {
+    let v = veg();
+    let g = v.ground_map(flora());
+    for c in 0..4 {
+        let n = g.iter().filter(|p| p[c] > 76).count();
+        let m: f32 = g.iter().map(|p| p[c] as f32).sum::<f32>() / g.len() as f32;
+        println!("kanal {c}: {:.1} % nad 0.3, prumer {:.1}", 100.0 * n as f32 / g.len() as f32, m);
+    }
+}
