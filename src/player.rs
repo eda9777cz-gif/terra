@@ -49,7 +49,7 @@ impl Player {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), -self.yaw.cos() * self.pitch.cos())
     }
 
-    pub fn step(&mut self, dt: f32, inp: &Input, terrain: &Terrain, palms: &[Palm]) {
+    pub fn step(&mut self, dt: f32, inp: &Input, terrain: &Terrain, palms: &[Palm], obstacles: &crate::obstacles::Obstacles) {
         let flat_f = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
         let flat_r = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
         let mut wish = flat_f * inp.forward + flat_r * inp.right;
@@ -129,6 +129,24 @@ impl Player {
             self.on_ground = true;
         } else {
             self.on_ground = self.pos.y - g < 0.05;
+        }
+        // kmeny stromů, mangrovů a pandánů (i v letu); keře zpomalují chůzi
+        {
+            let (np, n, slow) = obstacles.collide(self.pos, 0.3);
+            self.pos.x = np.x;
+            self.pos.z = np.z;
+            if let Some(n) = n {
+                let vn = self.vel.x * n.x + self.vel.z * n.z;
+                if vn < 0.0 {
+                    self.vel.x -= vn * n.x;
+                    self.vel.z -= vn * n.z;
+                }
+            }
+            if slow < 1.0 && !self.fly {
+                let k = 1.0 - (1.0 - slow) * (1.0 - (-dt * 8.0).exp());
+                self.vel.x *= k;
+                self.vel.z *= k;
+            }
         }
         // kolize s kmeny palem podél zakřivené osy kmene po celé výšce
         // (stejná osa jako SDF v scene.wgsl: posun = lean * ty² * h, poloměr 0.21·(1 − 0.38·ty))

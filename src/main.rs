@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod obstacles;
 mod fauna;
 mod sand;
 mod body;
@@ -371,7 +372,7 @@ impl App {
             let ph0 = self.player.step_phase;
             let air0 = !self.player.on_ground;
             let vy0 = self.player.vel.y;
-            self.player.step(step, &self.input, &self.world.terrain, &self.world.palms);
+            self.player.step(step, &self.input, &self.world.terrain, &self.world.palms, &self.world.obstacles);
             // stopy v písku: došlap levé nohy při fázi π/2, pravé při 3π/2 (shodně s body.rs)
             if !self.player.fly && self.player.on_ground {
                 let ph1 = self.player.step_phase;

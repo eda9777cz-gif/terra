@@ -54,6 +54,8 @@ pub struct World {
     pub sand: crate::sand::Sand,
     /// živočichové (zatím krabi duchové na pláži)
     pub fauna: crate::fauna::Fauna,
+    /// kmeny stromů a keře pro kolize hráče
+    pub obstacles: crate::obstacles::Obstacles,
     pub sky: Sky,
     pub weather: Weather,
     pub weather_target: u32,
@@ -82,11 +84,15 @@ impl World {
             }
         };
         log::info!("palem: {}", palms.len());
+        let obstacles = match (&vegetation, &flora) {
+            (Some(v), Some(f)) => crate::obstacles::Obstacles::from_vegetation(v, f),
+            _ => crate::obstacles::Obstacles::empty(),
+        };
         let stones = crate::stones::Stones::spawn(&terrain, seed);
         let w = Weather::preset(weather);
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
-        World { terrain, palms, vegetation, flora, stones, sand: crate::sand::Sand::new(), fauna: crate::fauna::Fauna::new(), sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, vegetation, flora, stones, sand: crate::sand::Sand::new(), fauna: crate::fauna::Fauna::new(), obstacles, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.
