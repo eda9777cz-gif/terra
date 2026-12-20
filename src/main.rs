@@ -53,6 +53,7 @@ fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     wgpu::Limits {
         max_buffer_size: a.max_buffer_size.min(1 << 30),
         max_storage_buffer_binding_size: a.max_storage_buffer_binding_size.min(1 << 30),
+        max_storage_buffers_per_shader_stage: a.max_storage_buffers_per_shader_stage.min(16).max(8),
         ..wgpu::Limits::default()
     }
 }

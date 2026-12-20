@@ -260,9 +260,10 @@ impl Renderer {
             ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
+        // úložné buffery scény čtou jen fragmentové shadery (limit buferů na fázi je 8)
         let stor = |b: u32| wgpu::BindGroupLayoutEntry {
             binding: b,
-            visibility: fr,
+            visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
             count: None,
         };
@@ -288,6 +289,8 @@ impl Renderer {
                 tex(9, true),
                 stor(10),
                 stor(11),
+                stor(12),
+                stor(13),
             ],
         });
         let scene_l1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -433,6 +436,13 @@ impl Renderer {
             mapped_at_creation: false,
         });
         queue.write_buffer(&plant_grid_buf, 0, bytemuck::cast_slice(&pl_cells));
+        // balvany (3D tělesa) + mřížka pro trasování
+        let bdata = world.terrain.boulder_gpu();
+        let boulder_buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("balvany"), size: (bdata.len() * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        queue.write_buffer(&boulder_buf, 0, bytemuck::cast_slice(&bdata));
+        let bcells = world.terrain.boulder_cells();
+        let boulder_grid_buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("balvany mrizka"), size: (bcells.len() * 4) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        queue.write_buffer(&boulder_grid_buf, 0, bytemuck::cast_slice(&bcells));
         let ocean_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -456,6 +466,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&ground_view) },
                 wgpu::BindGroupEntry { binding: 10, resource: plant_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 11, resource: plant_grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 12, resource: boulder_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 13, resource: boulder_grid_buf.as_entire_binding() },
             ],
         });
         // vegetace jako geometrie: shader = common + scene (stíny, obloha, šum) + veg

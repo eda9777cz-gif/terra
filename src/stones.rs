@@ -160,8 +160,8 @@ impl Stones {
                 s.vel -= s.vel * (0.5 * WATER_DENSITY * 0.47 * area * sp / mass * dt).min(0.9);
                 s.ang *= 0.97;
             }
-            // terén
-            let h = terrain.height_at(s.pos.x, s.pos.z);
+            // terén a balvany
+            let h = terrain.ground_at(s.pos.x, s.pos.z);
             if s.pos.y - s.radius < h {
                 let e = 0.25;
                 let n = Vec3::new(
@@ -218,7 +218,7 @@ mod tests {
     use super::*;
 
     fn flat(h: f32) -> Terrain {
-        Terrain { size: 1024.0, n: 64, height: vec![h; 64 * 64], rock: vec![0.0; 64 * 64] }
+        Terrain::flat(1024.0, 64, h)
     }
 
     fn fly(stones: &mut Stones, terrain: &Terrain) {

@@ -119,8 +119,23 @@ impl Player {
             self.step_phase += dt * std::f32::consts::TAU * (0.45 + 0.17 * hs).min(1.5);
         }
 
-        // kolize s terénem + omezení na příliš strmý svah
-        let g = terrain.height_at(self.pos.x, self.pos.z);
+        // balvany: co je výš než krok (~0,45 m), to hráče zastaví; nižší vršek je podlaha
+        if let Some(np) = terrain.boulder_push(self.pos, 0.3, 0.45) {
+            let d = Vec3::new(np.x - self.pos.x, 0.0, np.z - self.pos.z);
+            self.pos.x = np.x;
+            self.pos.z = np.z;
+            let l = d.length();
+            if l > 1e-6 {
+                let n = d / l;
+                let vn = self.vel.x * n.x + self.vel.z * n.z;
+                if vn < 0.0 {
+                    self.vel.x -= vn * n.x;
+                    self.vel.z -= vn * n.z;
+                }
+            }
+        }
+        // kolize s terénem (a vršky balvanů) + omezení na příliš strmý svah
+        let g = terrain.ground_at(self.pos.x, self.pos.z);
         if self.pos.y <= g {
             self.pos.y = g;
             if self.vel.y < 0.0 {

@@ -16,6 +16,9 @@
 // ostatní rostliny ze systému rostlin: 5× vec4 na instanci (viz render.rs) + mřížka buněk
 @group(0) @binding(10) var<storage, read> plants: array<vec4f>;
 @group(0) @binding(11) var<storage, read> plantCells: array<u32>;
+// balvany (gen::Boulder): 3× vec4 na balvan + mřížka buněk
+@group(0) @binding(12) var<storage, read> boulders: array<vec4f>;
+@group(0) @binding(13) var<storage, read> boulderCells: array<u32>;
 // vegetace jako geometrie (src/veg.rs): barva a vzdálenost z rasterizace, stínová mapa ze slunce
 struct ShadowU {
   vp0: mat4x4f,  // kaskáda 0: celý ostrov
@@ -644,6 +647,179 @@ fn qrot(q: vec4f, v: vec3f) -> vec3f {
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
 }
+
+// ---------------------------------------------------------------- balvany (čedič)
+// Tvar: rotovaný elipsoid oříznutý 6 lomovými rovinami (hranaté lomové plochy, mírně zaoblené
+// hrany), zblízka fraktální nerovnosti, pukliny a póry jako skutečná geometrie (ne textura).
+const BG: i32 = 64;
+const BCS: f32 = 16.0;
+const BPC: u32 = 9u;
+
+fn bhash(seed: f32, k: f32) -> f32 {
+  let v = sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+  return v - floor(v);
+}
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+  let h = clamp(0.5 - 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) + k * h * (1.0 - h);
+}
+fn boulderLocal(i: u32, wp: vec3f) -> vec3f {
+  let a = boulders[i * 3u];
+  let e = boulders[i * 3u + 2u];
+  var p = wp - a.xyz;
+  // inverze rotace: yaw kolem Y, pak tilt kolem X
+  let cy = cos(e.x);
+  let sy = sin(e.x);
+  p = vec3f(cy * p.x - sy * p.z, p.y, sy * p.x + cy * p.z);
+  let ct = cos(e.y);
+  let st = sin(e.y);
+  return vec3f(p.x, ct * p.y + st * p.z, -st * p.y + ct * p.z);
+}
+fn boulderSDF(i: u32, wp: vec3f, detail: bool) -> f32 {
+  let a = boulders[i * 3u];
+  let sc = boulders[i * 3u + 1u];
+  let lp = boulderLocal(i, wp);
+  let r = sc.xyz * a.w;
+  let k0 = length(lp / r);
+  let k1 = length(lp / (r * r));
+  var d = k0 * (k0 - 1.0) / max(k1, 1e-5);
+  for (var k = 0; k < 6; k++) {
+    let fk = f32(k) * 3.0;
+    let n = normalize(vec3f(bhash(sc.w, fk) * 2.0 - 1.0, bhash(sc.w, fk + 1.0) * 1.6 - 0.4, bhash(sc.w, fk + 2.0) * 2.0 - 1.0));
+    let off = (0.62 + 0.25 * bhash(sc.w, f32(k) + 40.0)) * dot(abs(n), r);
+    d = smax(d, dot(lp, n) - off, 0.06 * a.w);
+  }
+  if (detail && d < 0.25 * a.w) {
+    let q = lp / a.w;
+    // fraktální nerovnosti povrchu (zvětrávání)
+    d += (fbm3(q * 3.0 + sc.w, 4) - 0.5) * 0.08 * a.w;
+    // pukliny (sítě zlomů): úzké rýhy podél ploch hodnoty šumu ~0.5
+    let c = abs(noise3(q * 1.6 + sc.w * 3.1) - 0.5);
+    d += (1.0 - smoothstep(0.0, 0.025, c)) * 0.025 * a.w;
+    // póry (vezikuly čediče) – drobné důlky
+    let v = noise3(q * 22.0 + sc.w);
+    d += smoothstep(0.72, 0.85, v) * 0.006 * a.w;
+  }
+  return d * 0.8;
+}
+fn boulderBound(i: u32) -> vec4f {
+  let a = boulders[i * 3u];
+  let sc = boulders[i * 3u + 1u];
+  return vec4f(a.xyz, a.w * max(max(sc.x, sc.y), sc.z) * 1.15 + 0.2);
+}
+// x = t (nebo −1), y = index
+fn traceBoulders(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec2f {
+  var best = tmax;
+  var bi = -1.0;
+  var t0 = 0.0;
+  var t1 = tmax;
+  if (abs(rd.y) > 1e-5) {
+    let ta = (-6.0 - ro.y) / rd.y;
+    let tb = (12.0 - ro.y) / rd.y;
+    t0 = max(t0, min(ta, tb));
+    t1 = min(t1, max(ta, tb));
+  } else if (ro.y < -6.0 || ro.y > 12.0) {
+    return vec2f(-1.0, 0.0);
+  }
+  if (t0 >= t1) { return vec2f(-1.0, 0.0); }
+  let org = -g.world.x * 0.5;
+  let p0 = ro + rd * t0;
+  var cell = vec2i(floor((p0.xz - org) / BCS));
+  let stp = vec2i(select(vec2i(-1), vec2i(1), rd.xz > vec2f(0.0)));
+  let inv = 1.0 / max(abs(rd.xz), vec2f(1e-6));
+  let nb = (vec2f(cell) + select(vec2f(0.0), vec2f(1.0), rd.xz > vec2f(0.0))) * BCS + org;
+  var tn = t0 + abs(nb - p0.xz) * inv;
+  let td = BCS * inv;
+  for (var it = 0; it < 64; it++) {
+    if (cell.x >= 0 && cell.y >= 0 && cell.x < BG && cell.y < BG) {
+      let base = u32(cell.y * BG + cell.x) * BPC;
+      let cnt = boulderCells[base];
+      for (var k = 0u; k < cnt; k++) {
+        let bi2 = boulderCells[base + 1u + k];
+        let sh = sphereHit(ro, rd, boulderBound(bi2));
+        var t = max(sh.x, t0);
+        let te = min(sh.y, best);
+        if (t >= te) { continue; }
+        for (var s = 0; s < 64; s++) {
+          let d = boulderSDF(bi2, ro + rd * t, !shadow && t < 60.0);
+          if (d < 0.0015 + t * 0.0006) {
+            best = t;
+            bi = f32(bi2);
+            break;
+          }
+          t += d;
+          if (t > te) { break; }
+        }
+        if (shadow && bi >= 0.0) { return vec2f(best, bi); }
+      }
+    } else if ((cell.x < 0 && stp.x < 0) || (cell.y < 0 && stp.y < 0) || (cell.x >= BG && stp.x > 0) || (cell.y >= BG && stp.y > 0)) {
+      break;
+    }
+    if (best < min(tn.x, tn.y) || min(tn.x, tn.y) > t1) { break; }
+    if (tn.x < tn.y) {
+      tn.x += td.x;
+      cell.x += stp.x;
+    } else {
+      tn.y += td.y;
+      cell.y += stp.y;
+    }
+  }
+  if (bi >= 0.0) { return vec2f(best, bi); }
+  return vec2f(-1.0, 0.0);
+}
+fn boulderShadow(p: vec3f, L: vec3f) -> f32 {
+  return select(1.0, 0.0, traceBoulders(p, L, 40.0, true).x > 0.0);
+}
+fn boulderNormal(i: u32, p: vec3f) -> vec3f {
+  let e = vec2f(0.004, -0.004);
+  return normalize(e.xyy * boulderSDF(i, p + e.xyy, true) + e.yyx * boulderSDF(i, p + e.yyx, true)
+                 + e.yxy * boulderSDF(i, p + e.yxy, true) + e.xxx * boulderSDF(i, p + e.xxx, true));
+}
+fn shadeBoulder(p: vec3f, rd: vec3f, i: u32) -> vec3f {
+  let n = boulderNormal(i, p);
+  let a = boulders[i * 3u];
+  let sc = boulders[i * 3u + 1u];
+  let q = boulderLocal(i, p) / a.w;
+  let wl = waterH(p.xz).x;
+  let hw = p.y - wl; // výška nad hladinou
+  // čedič: tmavě šedý, místy rezavé zvětrání (oxidace železa), zrnitost a póry
+  var albedo = mix(vec3f(0.07, 0.068, 0.065), vec3f(0.13, 0.12, 0.11), fbm3(q * 4.0 + sc.w, 3));
+  albedo = mix(albedo, vec3f(0.16, 0.10, 0.06), smoothstep(0.55, 0.75, fbm3(q * 1.5 + sc.w * 2.0, 3)) * 0.5);
+  albedo *= 0.85 + 0.3 * noise3(q * 60.0);
+  let pore = smoothstep(0.72, 0.85, noise3(q * 22.0 + sc.w));
+  albedo *= 1.0 - 0.6 * pore;
+  // přílivová zóna: řasy a sinice (zelenohnědé až černé), nahoře lišejníkové krusty (bělavé, oranžové)
+  let tidal = 1.0 - smoothstep(0.2, 0.9, hw);
+  let algae = tidal * smoothstep(0.35, 0.6, fbm3(q * 6.0 + 3.0, 3));
+  albedo = mix(albedo, vec3f(0.035, 0.05, 0.02), algae * 0.85);
+  let lichen = smoothstep(1.2, 2.0, hw) * smoothstep(0.62, 0.72, fbm3(q * 5.0 + 9.0, 3)) * max(n.y, 0.0);
+  albedo = mix(albedo, select(vec3f(0.42, 0.42, 0.38), vec3f(0.5, 0.26, 0.06), bhash(floor(q.x * 3.0) + sc.w, floor(q.z * 3.0)) > 0.7), lichen * 0.7);
+  // mokrý povrch v dosahu vln: tmavší a lesklý
+  let wet = 1.0 - smoothstep(0.1, 1.2, hw);
+  albedo *= mix(1.0, 0.55, wet);
+  let L = g.sun_dir.xyz;
+  let ndl = max(dot(n, L), 0.0);
+  var sh = 0.0;
+  if (g.sun_e.g > 0.0) {
+    sh = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
+    if (sh > 0.01) { sh *= vegShadow(p + n * 0.1) * boulderShadow(p + n * 0.06, L); }
+  }
+  // okluze: spáry a pukliny, spodní strana u písku
+  let ao = clamp(0.35 + 0.65 * (0.5 + 0.5 * n.y), 0.0, 1.0) * (1.0 - 0.5 * smoothstep(0.6, 0.0, p.y - th(p.xz)));
+  var col = albedo / PI * (g.sun_e.rgb * sh * ndl + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao);
+  // lesk (suchý drsný, mokrý vodní film)
+  let rough = mix(0.75, 0.12, wet);
+  let h = normalize(L - rd);
+  let nh = max(dot(n, h), 0.0);
+  let a2 = rough * rough * rough * rough;
+  let dd = nh * nh * (a2 - 1.0) + 1.0;
+  let F = 0.04 + 0.96 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
+  col += g.sun_e.rgb * sh * ndl * a2 / (PI * dd * dd) * F * 0.25;
+  // mokrý povrch odráží oblohu
+  col += sky(reflect(rd, n), false) * F * wet * 0.3;
+  return col;
+}
+
 fn stoneSDF(i: u32, wp: vec3f) -> f32 {
   let a = stones[i * 2u];
   let q = stones[i * 2u + 1u];
@@ -1108,6 +1284,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
     if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L) * stoneShadow(p + n * 0.02, L); }
     if (shadow > 0.01) { shadow *= plantShadow(p + n * 0.05, L) * vegShadow(p + n * 0.1); }
+    if (shadow > 0.01) { shadow *= boulderShadow(p + n * 0.05, L); }
   }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
@@ -1219,7 +1396,11 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let tb = traceTerrain(p, rr, 70.0);
   var floorc = vec3f(0.0);
   var path = 70.0;
-  if (tb > 0.0) {
+  let tbw = traceBoulders(p, rr, select(70.0, tb, tb > 0.0), false);
+  if (tbw.x > 0.0) {
+    path = tbw.x;
+    floorc = shadeBoulder(p + rr * tbw.x, rr, u32(tbw.y));
+  } else if (tb > 0.0) {
     path = tb;
     floorc = shadeTerrain(p + rr * tb, rr, w.x);
   } else {
@@ -1301,12 +1482,17 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   if (tp.x > 0.0) { tnear = tp.x; }
   let tq = tracePlants(ro, rd, tnear, false);
   if (tq.x > 0.0) { tnear = tq.x; }
+  let tbo = traceBoulders(ro, rd, tnear, false);
+  if (tbo.x > 0.0) { tnear = tbo.x; }
   let tsn = traceStones(ro, rd, tnear);
   var col = vec3f(0.0);
   var dist = FAR;
   if (tsn.x > 0.0) {
     dist = tsn.x;
     col = fog(shadeStone(ro + rd * tsn.x, rd, u32(tsn.y)), tsn.x, rd, skyc);
+  } else if (tbo.x > 0.0) {
+    dist = tbo.x;
+    col = fog(shadeBoulder(ro + rd * tbo.x, rd, u32(tbo.y)), tbo.x, rd, skyc);
   } else if (tq.x > 0.0) {
     dist = tq.x;
     col = fog(shadePlant(ro + rd * tq.x, rd, tq.y, u32(tq.z)), tq.x, rd, skyc);
