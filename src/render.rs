@@ -79,6 +79,8 @@ pub struct Renderer {
     frame: u32,
     prev_cam: Option<Camera>,
     reset: bool,
+    /// ladicí náhled rozmístění stromů a keřů jako SDF tvary (klávesa V)
+    pub debug_plants: bool,
 }
 
 /// Měření času GPU přes timestamp queries (začátek prvního a konec posledního průchodu).
@@ -301,6 +303,29 @@ impl Renderer {
             mapped_at_creation: false,
         });
         queue.write_buffer(&grid_buf, 0, bytemuck::cast_slice(&grid));
+        // ostatní rostliny (stromy, keře, pandány, mangrovy) – SDF podle formy
+        let (pl_data, pl_cells, pl_drop) = match (&world.vegetation, &world.flora) {
+            (Some(v), Some(f)) => v.render_plants(f),
+            _ => (vec![[0.0f32; 4]; 5], vec![0u32; crate::eco::placement::PLANT_GRID * crate::eco::placement::PLANT_GRID * (crate::eco::placement::PLANT_PER_CELL + 1)], 0),
+        };
+        if pl_drop > 0 {
+            log::warn!("mrizka rostlin: {pl_drop} zapisu se neveslo do bunek");
+        }
+        log::info!("rostlin k vykresleni (mimo palmy): {}", pl_data.len() / 5);
+        let plant_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rostliny"),
+            size: (pl_data.len() * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&plant_buf, 0, bytemuck::cast_slice(&pl_data));
+        let plant_grid_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rostliny mrizka"),
+            size: (pl_cells.len() * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&plant_grid_buf, 0, bytemuck::cast_slice(&pl_cells));
         let ocean_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -322,6 +347,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 7, resource: grid_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 8, resource: stone_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&ground_view) },
+                wgpu::BindGroupEntry { binding: 10, resource: plant_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 11, resource: plant_grid_buf.as_entire_binding() },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
@@ -375,6 +402,7 @@ impl Renderer {
             frame: 0,
             prev_cam: None,
             reset: true,
+            debug_plants: false,
         }
     }
 
@@ -497,7 +525,7 @@ impl Renderer {
             weather: [wth.wind, wth.wind_dir, wth.wave_amp, wth.haze],
             world: [world.terrain.size, world.terrain.n as f32, time_s, self.frame as f32],
             res: [t.w as f32, t.h as f32, jitter[0], jitter[1]],
-            misc: [dt.max(1e-4), wth.wetness, if self.reset { 1.0 } else { 0.0 }, crate::ocean::PATCH],
+            misc: [dt.max(1e-4), wth.wetness, if self.reset { 1.0 } else { 0.0 } + if self.debug_plants { 2.0 } else { 0.0 }, crate::ocean::PATCH],
         };
         self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&gl));
         self.queue.write_buffer(&self.stone_buf, 0, bytemuck::cast_slice(&world.stones.gpu_data()));

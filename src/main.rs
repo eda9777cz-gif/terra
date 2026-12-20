@@ -248,6 +248,11 @@ impl App {
                 KeyCode::Digit3 => self.world.weather_target = 2,
                 KeyCode::Digit4 => self.world.weather_target = 3,
                 KeyCode::KeyR => self.auto_res = !self.auto_res,
+                KeyCode::KeyV => {
+                    if let Some(g) = &mut self.gfx {
+                        g.renderer.debug_plants = !g.renderer.debug_plants;
+                    }
+                }
                 KeyCode::KeyE => {
                     let (eye, fwd) = (self.player.eye(), self.player.forward());
                     self.world.stones.try_pick(eye, fwd);

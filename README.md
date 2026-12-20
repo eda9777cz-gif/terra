@@ -31,7 +31,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | WASD, myš | pohyb, rozhlížení |
 | Shift | běh |
 | Mezerník | skok / plavání nahoru |
-| C nebo Ctrl | dolů (plavání, let) |
+| C nebo Ctrl | přikrčení (na zemi), dolů (plavání, let) |
 | E | zvednout kámen, na který míříš |
 | levé tlačítko | držet = nabít sílu, pustit = hodit (plochý rychlý hod = žabky) |
 | F | volný let (ladění) |
@@ -40,6 +40,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | [ a ] | maximální interní rozlišení (výchozí 67 % + TAA) |
 | R | zapnout/vypnout dynamické rozlišení (výchozí zapnuto) |
 | Esc | uvolnit myš (klik ji zase zachytí) |
+| V | ladicí náhled rozmístění stromů a keřů (hrubé SDF tvary, ne finální vzhled) |
 | F11 | přepnout okno přes celou obrazovku / okno (výchozí: celá obrazovka bez rámečku) |
 
 V titulku okna je FPS, čas snímku, **skutečný čas GPU** (timestamp queries), denní doba, počasí a interní rozlišení.

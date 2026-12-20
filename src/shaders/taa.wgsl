@@ -31,7 +31,7 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let z = dot(v, g.prev_fwd.xyz);
   var alpha = 1.0;
   var outc = c.rgb;
-  if (z > 0.01 && g.misc.z < 0.5) {
+  if (z > 0.01 && fract(g.misc.z * 0.5) < 0.25) {
     let sx = dot(v, g.prev_right.xyz) / (z * tanf * g.cam_fwd.w);
     let sy = dot(v, g.prev_up.xyz) / (z * tanf);
     let uvp = vec2f(sx * 0.5 + 0.5, 0.5 - sy * 0.5);

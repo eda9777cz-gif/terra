@@ -39,7 +39,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(local_invocation_id) 
   if (li == 0u) {
     let tgt = exp(accS[0] / accW[0]);
     var la = eye[0];
-    if (la <= 0.0 || g.misc.z > 0.5) { la = tgt; }
+    if (la <= 0.0 || fract(g.misc.z * 0.5) > 0.25) { la = tgt; }
     // na světlo se oko adaptuje rychle (~0.4 s), do tmy pomalu (F0: zkrácená pigmentová fáze)
     var tau = 0.4;
     if (tgt < la) { tau = 2.5 + 6.0 * smoothstep(1.0, 0.001, tgt); }

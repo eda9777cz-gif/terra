@@ -22,11 +22,13 @@ pub struct Player {
     pub fly: bool,
     pub on_ground: bool,
     pub eye_height: f32,
+    /// přikrčení 0 (stoj) .. 1 (dřep), plynulé
+    pub crouch: f32,
 }
 
 impl Player {
     pub fn new(pos: Vec3, yaw: f32) -> Self {
-        Player { pos, vel: Vec3::ZERO, yaw, pitch: -0.05, fly: false, on_ground: false, eye_height: 1.7 }
+        Player { pos, vel: Vec3::ZERO, yaw, pitch: -0.05, fly: false, on_ground: false, eye_height: 1.7, crouch: 0.0 }
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -64,6 +66,8 @@ impl Player {
         let swimming = submerged > 1.25;
 
         if swimming {
+            self.crouch *= (-dt / 0.15).exp();
+            self.eye_height = 1.7 - 0.65 * self.crouch;
             // plavání: vztlak téměř vyrovná tíhu, silný odpor vody
             let speed = if inp.sprint { 2.2 } else { 1.4 };
             let target = wish * speed;
@@ -79,15 +83,21 @@ impl Player {
             }
             self.vel.y *= (-dt * 2.5).exp();
         } else {
+            // přikrčení (C / Ctrl): oči ve stoje 1,70 m, v dřepu ~1,05 m (antropometrie dospělého 1,80 m),
+            // přechod ~0,15 s, pomalejší chůze a bez sprintu
+            let target_c = if inp.down { 1.0 } else { 0.0 };
+            self.crouch += (target_c - self.crouch) * (1.0 - (-dt / 0.15).exp());
+            self.eye_height = 1.7 - 0.65 * self.crouch;
             let wade = (submerged / 1.25).clamp(0.0, 1.0); // brodění zpomaluje
-            let speed = (if inp.sprint { 7.5 } else { 4.2 }) * (1.0 - 0.6 * wade);
+            let base = if inp.sprint && self.crouch < 0.3 { 7.5 } else { 4.2 };
+            let speed = base * (1.0 - 0.6 * wade) * (1.0 - 0.55 * self.crouch);
             let target = wish * speed;
             let accel = if self.on_ground { 12.0 } else { 1.5 };
             self.vel.x += (target.x - self.vel.x) * (1.0 - (-dt * accel).exp());
             self.vel.z += (target.z - self.vel.z) * (1.0 - (-dt * accel).exp());
             self.vel.y -= 9.81 * dt;
             if self.on_ground && inp.jump {
-                self.vel.y = 4.6;
+                self.vel.y = 4.6 * (1.0 - 0.3 * self.crouch);
             }
         }
         let _ = depth;

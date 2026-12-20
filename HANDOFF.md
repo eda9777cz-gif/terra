@@ -52,6 +52,11 @@ Hotovo: rešerše 49 druhů (20 hlavních) se zdroji, formát RON v `data/flora/
 `gen::place_palms`, výživové hodnoty pro survival, testy, `docs/flora.md`. Zbývá: porovnání s
 fotografiemi (dohledat v prohlížeči), vykreslení ostatních forem, růst v čase, půdní model.
 
+**Závazná vize uživatele je v `docs/VIZE.md`** – přečti ji. Stav vegetace: SDF tvary stromů a keřů
+(`tracePlants` v scene.wgsl) jsou jen ladicí náhled rozmístění (klávesa V); uživatel je odmítl jako
+„plastelínu“. Další krok je skutečná geometrie z růstu (kolonizace prostoru, jednotlivé listy) rasterizovaná
+s instancováním a složená s ray-marchovanou hloubkou, stíny přes stínovou mapu.
+
 Další požadavky uživatele (zapsat do návrhu a postupně realizovat): každé stéblo a list jako geometrie
 s LOD a průsvitem listů (PROSPECT), fotorealistické procedurální materiály, realističtější stíny včetně
 stínů mraků, procedurální tělo hráče s viditelnými končetinami a kamerou v očích, reakce oka na pohled

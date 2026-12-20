@@ -13,6 +13,9 @@
 @group(0) @binding(8) var<storage, read> stones: array<vec4f, 64>;
 // pokryv půdy ze systému rostlin: r = trávy, g = plazivky, b = opad pod korunami, a = vlhkost
 @group(0) @binding(9) var groundTex: texture_2d<f32>;
+// ostatní rostliny ze systému rostlin: 5× vec4 na instanci (viz render.rs) + mřížka buněk
+@group(0) @binding(10) var<storage, read> plants: array<vec4f>;
+@group(0) @binding(11) var<storage, read> plantCells: array<u32>;
 
 const FAR: f32 = 60000.0;
 const TERRAIN_TOP: f32 = 45.0;
@@ -305,6 +308,249 @@ fn palmNormal(i: u32, p: vec3f) -> vec3f {
 }
 
 // ---------------------------------------------------------------- volné kameny (max 32, hrubou silou)
+
+// ---------------------------------------------------------------- stromy, keře, pandány, mangrovy (SDF podle formy)
+// Instance: v0 = (pata xyz, výška), v1 = (náklon x, z, poloměr koruny, poloměr kmene),
+// v2 = (barva listu rgb, propustnost), v3 = (barva kůry rgb, forma: 1 strom, 2 keř, 3 pandán, 4 mangrove),
+// v4 = (seed, podíl výšky, kde začíná koruna, zploštění koruny, 0)
+const QG: i32 = 64;
+const QCS: f32 = 16.0;
+const QPC: u32 = 25u; // 1 + 24 indexů na buňku
+const PLANT_TOP: f32 = 70.0;
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+  let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+fn sdCapsule(p: vec3f, a: vec3f, b: vec3f, r: f32) -> f32 {
+  let pa = p - a;
+  let ba = b - a;
+  let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+fn sdEllipsoid(p: vec3f, r: vec3f) -> f32 {
+  let k0 = length(p / r);
+  let k1 = length(p / (r * r));
+  return k0 * (k0 - 1.0) / max(k1, 1e-5);
+}
+
+// x = vzdálenost, y = materiál (1 kmen/kořeny, 2 koruna)
+fn plantSDF(i: u32, wp: vec3f, detail: bool) -> vec2f {
+  let v0 = plants[i * 5u];
+  let v1 = plants[i * 5u + 1u];
+  let v3 = plants[i * 5u + 3u];
+  let v4 = plants[i * 5u + 4u];
+  let q = wp - v0.xyz;
+  let h = v0.w;
+  let cr = v1.z;
+  let tr = max(v1.w, h * 0.016);
+  let form = v3.w;
+  let seed = v4.x;
+  let lean = v1.xy;
+  let top = vec3f(lean.x * h, h, lean.y * h);
+  var res = vec2f(1e9, 0.0);
+  // kmen (kromě keřů): zakřivená osa jako u palem, aproximovaná dvěma kapslemi
+  let cb = v4.y; // začátek koruny
+  if (form != 2.0) {
+    let ym = h * cb;
+    let mid = vec3f(lean.x * h * 0.25 * cb, ym * 0.5, lean.y * h * 0.25 * cb);
+    let up = vec3f(lean.x * h * cb * cb, ym, lean.y * h * cb * cb);
+    var dt = min(sdCapsule(q, vec3f(0.0, -0.3, 0.0), mid, tr), sdCapsule(q, mid, up + (top - up) * 0.4, tr * 0.7));
+    if (form == 3.0 || form == 4.0) {
+      // opěrné (pandán) / chůdovité (mangrove) kořeny: 5 kapslí od kmene šikmo k zemi
+      let rh = select(1.3, h * 0.3, form == 4.0);
+      let rr = select(0.9, cr * 0.55, form == 4.0);
+      for (var k = 0; k < 5; k++) {
+        let a = f32(k) * 1.2566 + seed;
+        let foot = vec3f(cos(a) * rr, -0.2, sin(a) * rr);
+        dt = min(dt, sdCapsule(q, vec3f(lean.x * h * 0.05, rh, lean.y * h * 0.05), foot, tr * 0.35));
+      }
+    }
+    res = vec2f(dt, 1.0);
+  }
+  // koruna: elipsoid + shluky (květákovitá silueta), u keře polokoule na zemi
+  let fl = v4.z;
+  var cc: vec3f;
+  var rad: vec3f;
+  if (form == 2.0) {
+    cc = vec3f(0.0, h * 0.35, 0.0);
+    rad = vec3f(cr, h * 0.75, cr);
+  } else if (form == 3.0) {
+    cc = top + vec3f(0.0, -0.3, 0.0);
+    rad = vec3f(cr * 0.8, cr * 0.45, cr * 0.8);
+  } else {
+    let ch = h * (1.0 - cb);
+    // výška koruny omezená jejím poloměrem (žádné sloupy), zploštění podle architektury
+    let ry = max(min(ch * 0.5, cr * 0.75) * fl, 0.5);
+    cc = top + vec3f(0.0, -ry * 0.8, 0.0);
+    rad = vec3f(cr, ry, cr);
+  }
+  let pc = q - cc;
+  // obal koruny slouží jen k rychlému odmítnutí; samotnou korunu tvoří shluky listoví s mezerami
+  var dc = sdEllipsoid(pc, rad * 1.05);
+  if (dc < 0.8) {
+    let rm = max(rad.x, rad.y);
+    let nk = select(10, 7, form == 2.0);
+    var dk = 1e9;
+    for (var k = 0; k < nk; k++) {
+      let hk = vec3f(hash12(vec2f(seed * 17.0, f32(k))), hash12(vec2f(seed * 5.3, f32(k) + 9.0)), hash12(vec2f(seed * 2.1, f32(k) + 4.0)));
+      // rovnoměrně v objemu elipsoidu, víc u horního a vnějšího okraje (listy rostou za světlem)
+      let a = hk.x * 6.2832;
+      let rr = sqrt(0.25 + 0.75 * hk.y);
+      let yy = (hk.z * 1.6 - 0.6);
+      let o = vec3f(cos(a) * rr * rad.x * 0.62, yy * rad.y * 0.55, sin(a) * rr * rad.z * 0.62);
+      let r = rm * (0.26 + 0.14 * hk.y);
+      dk = smin(dk, sdEllipsoid(pc - o, vec3f(r, r * 0.75, r)), rm * 0.08);
+    }
+    dc = dk;
+    // hlavní větve od kmene do koruny (u stromů a mangrovů)
+    if (form == 1.0 || form == 4.0) {
+      let fork = vec3f(lean.x * h * cb * cb, h * cb, lean.y * h * cb * cb) - cc;
+      var db = 1e9;
+      for (var k = 0; k < 4; k++) {
+        let a = f32(k) * 1.5708 + seed * 2.0;
+        let tip = vec3f(cos(a) * rad.x * 0.6, rad.y * 0.1, sin(a) * rad.z * 0.6);
+        db = min(db, sdCapsule(pc, fork, tip, tr * 0.45));
+      }
+      if (db < res.x) { res = vec2f(db, 1.0); }
+    }
+    // nepravidelný okraj listoví jen blízko povrchu
+    if (detail && dc < 0.7) {
+      dc += (noise3(wp * 1.9 + seed) - 0.5) * 0.7 + (noise3(wp * 5.3) - 0.5) * 0.25;
+    }
+  }
+  if (form == 2.0) { dc = max(dc, -q.y - 0.05); }
+  if (dc < res.x) { res = vec2f(dc, 2.0); }
+  return res;
+}
+
+fn plantBound(i: u32) -> vec4f {
+  let v0 = plants[i * 5u];
+  let v1 = plants[i * 5u + 1u];
+  let c = v0.xyz + vec3f(v1.x * v0.w * 0.6, v0.w * 0.55, v1.y * v0.w * 0.6);
+  return vec4f(c, max(v0.w * 0.6, v1.z) + v1.z * 0.4 + 0.6);
+}
+
+// x = t (nebo -1), y = materiál, z = index
+fn tracePlants(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec3f {
+  // dočasné SDF tvary stromů a keřů – jen ladicí náhled rozmístění (klávesa V), výchozí vypnuto
+  if (g.misc.z < 1.5) { return vec3f(-1.0, 0.0, 0.0); }
+  var best = tmax;
+  var mat = 0.0;
+  var bi = 0.0;
+  var t0 = 0.0;
+  var t1 = tmax;
+  if (abs(rd.y) > 1e-5) {
+    let ta = (-1.5 - ro.y) / rd.y;
+    let tb = (PLANT_TOP - ro.y) / rd.y;
+    t0 = max(t0, min(ta, tb));
+    t1 = min(t1, max(ta, tb));
+  } else if (ro.y < -1.5 || ro.y > PLANT_TOP) {
+    return vec3f(-1.0, 0.0, 0.0);
+  }
+  if (t0 >= t1) { return vec3f(-1.0, 0.0, 0.0); }
+  let org = -g.world.x * 0.5;
+  let p0 = ro + rd * t0;
+  var cell = vec2i(floor((p0.xz - org) / QCS));
+  let stp = vec2i(select(vec2i(-1), vec2i(1), rd.xz > vec2f(0.0)));
+  let inv = 1.0 / max(abs(rd.xz), vec2f(1e-6));
+  let nb = (vec2f(cell) + select(vec2f(0.0), vec2f(1.0), rd.xz > vec2f(0.0))) * QCS + org;
+  var tn = t0 + abs(nb - p0.xz) * inv;
+  let td = QCS * inv;
+  var tc = t0;
+  for (var it = 0; it < 80; it++) {
+    if (tc > min(t1, best)) { break; }
+    if (cell.x >= 0 && cell.y >= 0 && cell.x < QG && cell.y < QG) {
+      let base = u32(cell.y * QG + cell.x) * QPC;
+      let cnt = plantCells[base];
+      for (var k = 0u; k < cnt; k++) {
+        let pi = plantCells[base + 1u + k];
+        let sh = sphereHit(ro, rd, plantBound(pi));
+        var t = max(sh.x, t0);
+        let te = min(sh.y, best);
+        if (t >= te) { continue; }
+        for (var s = 0; s < 48; s++) {
+          let d = plantSDF(pi, ro + rd * t, !shadow && t < 80.0);
+          if (d.x < 0.004 + t * 0.001) {
+            if (t < best) { best = t; mat = d.y; bi = f32(pi); }
+            break;
+          }
+          t += d.x * 0.8;
+          if (t > te) { break; }
+        }
+        if (shadow && mat > 0.0) { return vec3f(best, mat, bi); }
+      }
+    } else if ((cell.x < 0 && stp.x < 0) || (cell.y < 0 && stp.y < 0) || (cell.x >= QG && stp.x > 0) || (cell.y >= QG && stp.y > 0)) {
+      break;
+    }
+    if (best < min(tn.x, tn.y)) { break; }
+    if (tn.x < tn.y) {
+      tc = tn.x;
+      tn.x += td.x;
+      cell.x += stp.x;
+    } else {
+      tc = tn.y;
+      tn.y += td.y;
+      cell.y += stp.y;
+    }
+  }
+  if (mat > 0.0) { return vec3f(best, mat, bi); }
+  return vec3f(-1.0, 0.0, 0.0);
+}
+
+// stín od rostlin: koruna propouští část světla (mezery v listoví + průsvit listů)
+fn plantShadow(p: vec3f, L: vec3f) -> f32 {
+  let h = tracePlants(p, L, 40.0, true);
+  if (h.x < 0.0) { return 1.0; }
+  if (h.y > 1.5) {
+    let tr = plants[u32(h.z) * 5u + 2u].w;
+    return 0.12 + 0.25 * tr;
+  }
+  return 0.0;
+}
+
+fn plantNormal(i: u32, p: vec3f) -> vec3f {
+  let e = vec2f(0.01, -0.01);
+  return normalize(e.xyy * plantSDF(i, p + e.xyy, true).x + e.yyx * plantSDF(i, p + e.yyx, true).x
+                 + e.yxy * plantSDF(i, p + e.yxy, true).x + e.xxx * plantSDF(i, p + e.xxx, true).x);
+}
+
+fn shadePlant(p: vec3f, rd: vec3f, mat: f32, idx: u32) -> vec3f {
+  var n = plantNormal(idx, p);
+  let v0 = plants[idx * 5u];
+  let v2 = plants[idx * 5u + 2u];
+  let v3 = plants[idx * 5u + 3u];
+  let leaf = mat > 1.5;
+  let ang = atan2(p.z - v0.z, p.x - v0.x);
+  var albedo = v3.rgb * (0.6 + 0.3 * noise2(vec2f(ang * 9.0, p.y * 1.5)) + 0.2 * noise2(vec2f(ang * 30.0, p.y * 8.0)));
+  if (leaf) {
+    // pestrost listoví: světlé mladé listy na povrchu, tmavší a žlutavější uvnitř
+    let var1 = noise3(p * 1.7 + v0.x);
+    albedo = v2.rgb * (0.7 + 0.6 * var1) * mix(vec3f(1.0), vec3f(1.25, 1.1, 0.7), 0.25 * noise3(p * 0.6));
+  }
+  let L = g.sun_dir.xyz;
+  let ndl = dot(n, L);
+  var sh = 0.0;
+  if (g.sun_e.g > 0.0) {
+    sh = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
+    if (sh > 0.01) { sh *= palmShadow(p + n * 0.1, L) * plantShadow(p + n * 0.12 + L * 0.2, L); }
+  }
+  // okluze uvnitř koruny: spodní a vnitřní listy dostanou méně oblohy
+  var ao = 0.8;
+  if (leaf) {
+    let rel = clamp((p.y - v0.y) / max(v0.w, 0.5), 0.0, 1.0);
+    ao = 0.35 + 0.65 * rel * (0.6 + 0.4 * max(n.y, 0.0));
+  }
+  var direct = max(ndl, 0.0);
+  if (leaf) { direct += max(-ndl, 0.0) * v2.w * 1.2; } // difuzní průsvit listů proti slunci
+  var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(ndl, 0.0) + g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao);
+  if (leaf) {
+    let hh = normalize(L - rd);
+    col += g.sun_e.rgb * sh * max(ndl, 0.0) * pow(max(dot(n, hh), 0.0), 24.0) * 0.03;
+  }
+  return col;
+}
+
 fn qrot(q: vec4f, v: vec3f) -> vec3f {
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
@@ -712,6 +958,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   if (ndl > 0.0 && g.sun_e.g > 0.0) {
     shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
     if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L) * stoneShadow(p + n * 0.02, L); }
+    if (shadow > 0.01) { shadow *= plantShadow(p + n * 0.05, L); }
   }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
@@ -766,6 +1013,7 @@ fn shadePalm(p: vec3f, rd: vec3f, mat: f32, idx: u32) -> vec3f {
   var sh = 0.0;
   if (g.sun_e.g > 0.0) {
     sh = terrainShadow(p + n * 0.05, L) * cloudShadow(p) * palmShadow(p + n * 0.08 + L * 0.05, L);
+    if (sh > 0.01) { sh *= plantShadow(p + n * 0.08, L); }
   }
   var direct = max(ndl, 0.0);
   if (leaf) { direct += max(-ndl, 0.0) * 0.45; } // prosvícení listu
@@ -888,12 +1136,17 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let tp = tracePalms(ro, rd, min(tlim, 900.0), false);
   var tnear = min(tlim, 900.0);
   if (tp.x > 0.0) { tnear = tp.x; }
+  let tq = tracePlants(ro, rd, tnear, false);
+  if (tq.x > 0.0) { tnear = tq.x; }
   let tsn = traceStones(ro, rd, tnear);
   var col = vec3f(0.0);
   var dist = FAR;
   if (tsn.x > 0.0) {
     dist = tsn.x;
     col = fog(shadeStone(ro + rd * tsn.x, rd, u32(tsn.y)), tsn.x, rd, skyc);
+  } else if (tq.x > 0.0) {
+    dist = tq.x;
+    col = fog(shadePlant(ro + rd * tq.x, rd, tq.y, u32(tq.z)), tq.x, rd, skyc);
   } else if (tp.x > 0.0) {
     dist = tp.x;
     col = fog(shadePalm(ro + rd * tp.x, rd, tp.y, u32(tp.z)), tp.x, rd, skyc);

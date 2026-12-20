@@ -827,3 +827,76 @@ impl Vegetation {
             .collect()
     }
 }
+
+/// Mřížka trasování ostatních rostlin (musí odpovídat QG/QCS/QPC v scene.wgsl).
+pub const PLANT_GRID: usize = 64;
+pub const PLANT_CELL: f32 = 16.0;
+pub const PLANT_PER_CELL: usize = 24;
+
+impl Vegetation {
+    /// Data pro SDF renderer ostatních forem (strom, keř, pandán, mangrove): 5× vec4 na instanci
+    /// a mřížka buněk `[počet, indexy…]`. Vrací i počet zahozených zápisů při přeplnění buňky.
+    pub fn render_plants(&self, flora: &Flora) -> (Vec<[f32; 4]>, Vec<u32>, usize) {
+        let mut data: Vec<[f32; 4]> = Vec::new();
+        let mut cells = vec![0u32; PLANT_GRID * PLANT_GRID * (PLANT_PER_CELL + 1)];
+        let org = -self.site.size * 0.5;
+        let mut dropped = 0usize;
+        let avg = |a: Rgb, b: Rgb| [(a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5];
+        let mut n = 0u32;
+        // nejdřív vyšší rostliny, aby se při přeplnění buňky zahodily nejmenší keře
+        let mut order: Vec<&PlantInstance> = self.instances.iter().collect();
+        order.sort_by(|a, b| b.height.partial_cmp(&a.height).unwrap());
+        for p in order {
+            let s = &flora.species[p.species as usize];
+            let form = match s.form.kind {
+                FormKind::Tree => 1.0,
+                FormKind::Shrub => 2.0,
+                FormKind::Pandan => 3.0,
+                FormKind::Mangrove => 4.0,
+                _ => continue, // palmy kreslí vlastní SDF
+            };
+            let leaf = avg(s.appearance.leaf_rgb.0, s.appearance.leaf_rgb.1);
+            let bark = avg(s.appearance.bark_rgb.0, s.appearance.bark_rgb.1);
+            let seed = (p.seed & 0xFFFF) as f32 / 65535.0 * 6.283;
+            // začátek koruny a zploštění podle architektury (Aubréville = patrová plochá koruna)
+            let (cb, flat) = match (s.form.kind, s.form.architecture.as_str()) {
+                (FormKind::Pandan, _) => (0.85, 1.0),
+                (FormKind::Mangrove, _) => (0.45, 0.9),
+                (_, "Aubréville") => (0.55, 0.55),
+                (_, "Massart") => (0.3, 1.6),
+                _ => (0.45, 1.0),
+            };
+            let i = n;
+            data.push([p.pos[0], p.pos[1] - 0.05, p.pos[2], p.height]);
+            data.push([p.lean[0] * 0.6, p.lean[1] * 0.6, p.crown_radius.max(0.4), (p.trunk_diameter * 0.5).max(0.03)]);
+            data.push([leaf[0], leaf[1], leaf[2], s.appearance.leaf_transmittance]);
+            data.push([bark[0], bark[1], bark[2], form]);
+            data.push([seed, cb, flat, 0.0]);
+            n += 1;
+            // stopa v mřížce: koule kolem rostliny
+            let cx = p.pos[0] + p.lean[0] * 0.6 * p.height * 0.6;
+            let cz = p.pos[2] + p.lean[1] * 0.6 * p.height * 0.6;
+            let r = (p.height * 0.6).max(p.crown_radius) + p.crown_radius * 0.4 + 0.6;
+            let x0 = ((cx - r - org) / PLANT_CELL).floor().max(0.0) as usize;
+            let x1 = (((cx + r - org) / PLANT_CELL).floor() as usize).min(PLANT_GRID - 1);
+            let z0 = ((cz - r - org) / PLANT_CELL).floor().max(0.0) as usize;
+            let z1 = (((cz + r - org) / PLANT_CELL).floor() as usize).min(PLANT_GRID - 1);
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let b = (z * PLANT_GRID + x) * (PLANT_PER_CELL + 1);
+                    let c = cells[b] as usize;
+                    if c < PLANT_PER_CELL {
+                        cells[b + 1 + c] = i;
+                        cells[b] += 1;
+                    } else {
+                        dropped += 1;
+                    }
+                }
+            }
+        }
+        if data.is_empty() {
+            data.extend_from_slice(&[[0.0; 4]; 5]);
+        }
+        (data, cells, dropped)
+    }
+}

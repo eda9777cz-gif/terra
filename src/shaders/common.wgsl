@@ -16,7 +16,7 @@ struct G {
   weather: vec4f,    // x = vítr m/s, y = směr větru (rad), z = amplituda vln (m), w = hustota oparu
   world: vec4f,      // x = velikost světa (m), y = rozlišení mapy, z = čas (s), w = číslo snímku
   res: vec4f,        // interní rozlišení w,h, jitter x,y (px)
-  misc: vec4f,       // x = dt, y = déšť/vlhkost, z = reset historie, w = rezerva
+  misc: vec4f,       // x = dt, y = déšť/vlhkost, z = reset historie (+2 = ladicí SDF rostliny), w = dlaždice oceánu
 };
 
 const PI: f32 = 3.14159265;
