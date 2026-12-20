@@ -1,0 +1,440 @@
+//! Terra engine, fáze F0: okno, pevný krok simulace, procedurální ostrov, oceán, atmosféra, oko.
+//!
+//! Spuštění:            cargo run --release
+//! Snímek bez okna:     cargo run --release -- --shot out.png --w 1280 --h 720 --tod 9.5 --weather 0 \
+//!                        --cam x,y,z,yaw,pitch --frames 24
+
+mod atmo;
+mod gen;
+mod math;
+mod ocean;
+mod player;
+mod render;
+mod world;
+
+use glam::Vec3;
+use player::{Input, Player};
+use render::{Camera, Renderer};
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, ElementState, KeyEvent, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
+use world::{Weather, World};
+
+const SIM_HZ: f32 = 120.0;
+const FOV_Y: f32 = 65.0;
+
+struct Args {
+    shot: Option<String>,
+    w: u32,
+    h: u32,
+    tod: f32,
+    weather: u32,
+    seed: u32,
+    cam: Option<[f32; 5]>,
+    frames: u32,
+}
+
+fn parse_args() -> Args {
+    let mut a = Args { shot: None, w: 1280, h: 720, tod: 9.0, weather: 0, seed: 7, cam: None, frames: 24 };
+    let v: Vec<String> = std::env::args().collect();
+    let mut i = 1;
+    while i < v.len() {
+        let next = v.get(i + 1).cloned().unwrap_or_default();
+        match v[i].as_str() {
+            "--shot" => a.shot = Some(next),
+            "--w" => a.w = next.parse().unwrap_or(a.w),
+            "--h" => a.h = next.parse().unwrap_or(a.h),
+            "--tod" => a.tod = next.parse().unwrap_or(a.tod),
+            "--weather" => a.weather = next.parse().unwrap_or(a.weather),
+            "--seed" => a.seed = next.parse().unwrap_or(a.seed),
+            "--frames" => a.frames = next.parse().unwrap_or(a.frames),
+            "--cam" => {
+                let p: Vec<f32> = next.split(',').filter_map(|s| s.parse().ok()).collect();
+                if p.len() == 5 {
+                    a.cam = Some([p[0], p[1], p[2], p[3], p[4]]);
+                }
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        i += 2;
+    }
+    a
+}
+
+/// Najde místo na pláži (výška 0.4-1.5 m) s výhledem na moře.
+fn spawn_point(world: &World) -> (Vec3, f32) {
+    for k in 0..64 {
+        let ang = k as f32 * 0.7 + 2.2;
+        let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let mut r = 0.0;
+        while r < 480.0 {
+            let p = dir * r;
+            let h = world.terrain.height_at(p.x, p.z);
+            if h > 0.4 && h < 1.5 && world.terrain.height_at(p.x + dir.x * 25.0, p.z + dir.z * 25.0) < -0.3 {
+                // pohled podél pláže, mírně k moři
+                let yaw = (dir.x).atan2(-dir.z) + 0.9;
+                return (Vec3::new(p.x, h, p.z), yaw);
+            }
+            r += 1.0;
+        }
+    }
+    (Vec3::new(0.0, 30.0, 0.0), 0.0)
+}
+
+async fn gpu(compatible: Option<&wgpu::Surface<'_>>) -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: compatible,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .expect("zadny GPU adapter");
+    log::info!("GPU: {:?}", adapter.get_info());
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("terra"),
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        })
+        .await
+        .expect("nelze vytvorit zarizeni");
+    (adapter, device, queue)
+}
+
+fn headless(args: &Args) {
+    let mut world = World::new(args.seed, args.tod, args.weather);
+    let (pos, yaw, pitch) = match args.cam {
+        Some(c) => (Vec3::new(c[0], c[1], c[2]), c[3], c[4]),
+        None => {
+            let (p, y) = spawn_point(&world);
+            (p + Vec3::Y * 1.7, y, -0.08)
+        }
+    };
+    let (_a, device, queue) = pollster::block_on(gpu(None));
+    let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut r = Renderer::new(device, queue, fmt, &world.terrain);
+    let tex = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shot"),
+        size: wgpu::Extent3d { width: args.w, height: args.h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = tex.create_view(&Default::default());
+    let fwd = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos());
+    let cam = Camera { pos, fwd, fov_y: FOV_Y.to_radians() };
+    let t0 = Instant::now();
+    for i in 0..args.frames {
+        world.step(1.0 / 30.0);
+        r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0);
+    }
+    let bpr = (args.w * 4 + 255) / 256 * 256;
+    let buf = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (bpr * args.h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = r.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(args.h) },
+        },
+        wgpu::Extent3d { width: args.w, height: args.h, depth_or_array_layers: 1 },
+    );
+    r.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range().unwrap();
+    let mut img = image::RgbaImage::new(args.w, args.h);
+    for y in 0..args.h {
+        let row = &data[(y * bpr) as usize..(y * bpr + args.w * 4) as usize];
+        for x in 0..args.w {
+            let p = &row[(x * 4) as usize..(x * 4 + 4) as usize];
+            img.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], 255]));
+        }
+    }
+    img.save(args.shot.as_ref().unwrap()).unwrap();
+    println!(
+        "ulozeno {} ({} snimku za {:.1} s, GPU {:.1} ms/snimek)",
+        args.shot.as_ref().unwrap(),
+        args.frames,
+        t0.elapsed().as_secs_f32(),
+        r.gpu_ms
+    );
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Renderer,
+}
+
+struct App {
+    world: World,
+    player: Player,
+    input: Input,
+    keys: std::collections::HashSet<KeyCode>,
+    gfx: Option<Gfx>,
+    last: Instant,
+    acc: f32,
+    time_s: f32,
+    fps_t: f32,
+    fps_n: u32,
+    grabbed: bool,
+    fast_time: bool,
+    /// dynamické rozlišení řízené časem GPU (cíl: snímek pod 15 ms)
+    auto_res: bool,
+    max_scale: f32,
+}
+
+impl App {
+    fn grab(&mut self, on: bool) {
+        if let Some(g) = &self.gfx {
+            let ok = if on {
+                g.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| g.window.set_cursor_grab(CursorGrabMode::Confined))
+            } else {
+                g.window.set_cursor_grab(CursorGrabMode::None)
+            };
+            if ok.is_ok() {
+                g.window.set_cursor_visible(!on);
+                self.grabbed = on;
+            }
+        }
+    }
+
+    fn key(&mut self, code: KeyCode, pressed: bool) {
+        if pressed {
+            self.keys.insert(code);
+        } else {
+            self.keys.remove(&code);
+        }
+        if pressed {
+            match code {
+                KeyCode::Escape => self.grab(false),
+                KeyCode::KeyF => self.player.fly = !self.player.fly,
+                KeyCode::KeyT => self.fast_time = !self.fast_time,
+                KeyCode::Digit1 => self.world.weather_target = 0,
+                KeyCode::Digit2 => self.world.weather_target = 1,
+                KeyCode::Digit3 => self.world.weather_target = 2,
+                KeyCode::Digit4 => self.world.weather_target = 3,
+                KeyCode::KeyR => self.auto_res = !self.auto_res,
+                KeyCode::BracketLeft | KeyCode::BracketRight => {
+                    let d = if code == KeyCode::BracketLeft { -0.1 } else { 0.1 };
+                    self.max_scale = (self.max_scale + d).clamp(0.3, 1.0);
+                    if let Some(g) = &mut self.gfx {
+                        g.renderer.internal_scale = self.max_scale;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let k = |c: KeyCode| self.keys.contains(&c);
+        self.input.forward = (k(KeyCode::KeyW) as i32 - k(KeyCode::KeyS) as i32) as f32;
+        self.input.right = (k(KeyCode::KeyD) as i32 - k(KeyCode::KeyA) as i32) as f32;
+        self.input.sprint = k(KeyCode::ShiftLeft);
+        self.input.jump = k(KeyCode::Space);
+        self.input.up = k(KeyCode::Space);
+        self.input.down = k(KeyCode::ControlLeft) || k(KeyCode::KeyC);
+    }
+
+    fn frame(&mut self) {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.1);
+        self.last = now;
+        self.acc += dt;
+        self.time_s += dt;
+        let step = 1.0 / SIM_HZ;
+        self.world.time_scale = if self.fast_time { 0.5 } else { 24.0 / (48.0 * 60.0) };
+        while self.acc >= step {
+            self.player.step(step, &self.input, &self.world.terrain);
+            self.world.step(step);
+            self.acc -= step;
+        }
+        let Some(g) = &mut self.gfx else { return };
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                g.surface.configure(&g.renderer.device, &g.config);
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let cam = Camera { pos: self.player.eye(), fwd: self.player.forward(), fov_y: FOV_Y.to_radians() };
+        g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt);
+        g.renderer.queue.present(frame);
+        self.fps_t += dt;
+        self.fps_n += 1;
+        if self.fps_t > 0.5 {
+            if self.auto_res && g.renderer.gpu_ms > 0.0 {
+                let sc = &mut g.renderer.internal_scale;
+                if g.renderer.gpu_ms > 15.0 {
+                    *sc = (*sc - 0.05).max(0.4);
+                } else if g.renderer.gpu_ms < 11.5 && *sc < self.max_scale {
+                    *sc = (*sc + 0.05).min(self.max_scale);
+                }
+            }
+            let s = &self.world.sky;
+            let h = s.time_of_day as u32;
+            let m = ((s.time_of_day - h as f32) * 60.0) as u32;
+            g.window.set_title(&format!(
+                "Terra F0 | {:.0} fps ({:.1} ms) | GPU {:.1} ms | {:02}:{:02} | {} | interni {:.0}%{} | {}",
+                self.fps_n as f32 / self.fps_t,
+                self.fps_t / self.fps_n as f32 * 1000.0,
+                g.renderer.gpu_ms,
+                h,
+                m,
+                Weather::name(self.world.weather_target),
+                g.renderer.internal_scale * 100.0,
+                if self.auto_res { " auto" } else { "" },
+                if self.player.fly { "let" } else { "chuze" }
+            ));
+            self.fps_t = 0.0;
+            self.fps_n = 0;
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        let window = Arc::new(
+            el.create_window(Window::default_attributes().with_title("Terra F0").with_inner_size(winit::dpi::LogicalSize::new(1600, 900)))
+                .unwrap(),
+        );
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(el.owned_display_handle())));
+        let surface = instance.create_surface(window.clone()).unwrap();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("zadny GPU adapter");
+        log::info!("GPU: {:?}", adapter.get_info());
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("terra"),
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }))
+        .unwrap();
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(caps.formats[0]);
+        let size = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+        let renderer = Renderer::new(device, queue, format, &self.world.terrain);
+        self.gfx = Some(Gfx { window, surface, config, renderer });
+        self.grab(true);
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let Some(g) = &mut self.gfx {
+                    g.config.width = s.width.max(1);
+                    g.config.height = s.height.max(1);
+                    g.surface.configure(&g.renderer.device, &g.config);
+                    g.renderer.reset_history();
+                }
+            }
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(c), state, repeat, .. }, .. } => {
+                if !repeat || state == ElementState::Released {
+                    self.key(c, state == ElementState::Pressed);
+                }
+            }
+            WindowEvent::MouseInput { .. } => {
+                if !self.grabbed {
+                    self.grab(true);
+                }
+            }
+            WindowEvent::Focused(false) => self.keys.clear(),
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, ev: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta } = ev {
+            if self.grabbed {
+                self.player.yaw += delta.0 as f32 * 0.0022;
+                self.player.pitch = (self.player.pitch - delta.1 as f32 * 0.0022).clamp(-1.5, 1.5);
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        if let Some(g) = &self.gfx {
+            g.window.request_redraw();
+        }
+    }
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
+    let args = parse_args();
+    if args.shot.is_some() {
+        headless(&args);
+        return;
+    }
+    println!("Terra F0 - ovladani: WASD pohyb, Shift beh, Mezernik skok/plavani nahoru, C/Ctrl dolu,");
+    println!("  F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
+    let world = World::new(args.seed, args.tod, args.weather);
+    let (pos, yaw) = spawn_point(&world);
+    let el = EventLoop::new().unwrap();
+    el.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        world,
+        player: Player::new(pos, yaw),
+        input: Input::default(),
+        keys: Default::default(),
+        gfx: None,
+        last: Instant::now(),
+        acc: 0.0,
+        time_s: 0.0,
+        fps_t: 0.0,
+        fps_n: 0,
+        grabbed: false,
+        fast_time: false,
+        auto_res: true,
+        max_scale: 0.67,
+    };
+    el.run_app(&mut app).unwrap();
+}

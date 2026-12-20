@@ -1,0 +1,513 @@
+//! terra-render (F0): průchody scéna -> TAA -> adaptace oka -> výstup oka.
+//! Softwarové trasování výškového pole ve fragment shaderu; hardwarový ray tracing (ray query) přijde v F1.
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+
+use crate::gen::Terrain;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct Globals {
+    pub cam_pos: [f32; 4],
+    pub cam_fwd: [f32; 4],
+    pub cam_right: [f32; 4],
+    pub cam_up: [f32; 4],
+    pub prev_pos: [f32; 4],
+    pub prev_fwd: [f32; 4],
+    pub prev_right: [f32; 4],
+    pub prev_up: [f32; 4],
+    pub sun_dir: [f32; 4],
+    pub sun_e: [f32; 4],
+    pub moon_dir: [f32; 4],
+    pub moon_e: [f32; 4],
+    pub sky_amb: [f32; 4],
+    pub weather: [f32; 4],
+    pub world: [f32; 4],
+    pub res: [f32; 4],
+    pub misc: [f32; 4],
+}
+
+/// Kamera předaná rendereru (oko hráče).
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub pos: Vec3,
+    pub fwd: Vec3,
+    pub fov_y: f32,
+}
+
+impl Camera {
+    pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let f = self.fwd.normalize();
+        let r = f.cross(Vec3::Y).normalize();
+        let u = r.cross(f);
+        (f, r, u)
+    }
+}
+
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+pub struct Renderer {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    #[allow(dead_code)]
+    pub out_format: wgpu::TextureFormat,
+    uniform: wgpu::Buffer,
+    eye_buf: wgpu::Buffer,
+    terrain_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    scene_pipe: wgpu::RenderPipeline,
+    taa_pipe: wgpu::RenderPipeline,
+    post_pipe: wgpu::RenderPipeline,
+    eye_pipe: wgpu::ComputePipeline,
+    scene_bg: wgpu::BindGroup,
+    sky_pipe: wgpu::RenderPipeline,
+    sky_bg: wgpu::BindGroup,
+    _sky_lut: wgpu::Texture,
+    sky_view: wgpu::TextureView,
+    timer: Option<GpuTimer>,
+    ocean: crate::ocean::Ocean,
+    /// čas GPU posledního změřeného snímku (ms), 0 = nedostupné
+    pub gpu_ms: f32,
+    targets: Option<Targets>,
+    pub internal_scale: f32,
+    frame: u32,
+    prev_cam: Option<Camera>,
+    reset: bool,
+}
+
+/// Měření času GPU přes timestamp queries (začátek prvního a konec posledního průchodu).
+struct GpuTimer {
+    qs: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    /// 0 = volno, 1 = čeká na mapování, 2 = data připravena
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    period_ns: f32,
+}
+
+struct Targets {
+    w: u32,
+    h: u32,
+    _hdr: wgpu::Texture,
+    hdr_view: wgpu::TextureView,
+    _hist: [wgpu::Texture; 2],
+    hist_view: [wgpu::TextureView; 2],
+    taa_bg: [wgpu::BindGroup; 2],
+    eye_bg: [wgpu::BindGroup; 2],
+    post_bg: [wgpu::BindGroup; 2],
+}
+
+fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
+    let full = format!("{}\n{}", include_str!("shaders/common.wgsl"), src);
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(full.into()),
+    })
+}
+
+fn fs_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    fs_pipeline_entry(device, label, module, format, "fs")
+}
+
+fn fs_pipeline_entry(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    entry: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Renderer {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, out_format: wgpu::TextureFormat, terrain: &Terrain) -> Self {
+        // výšková mapa + maska skály -> textura Rg32Float
+        let n = terrain.n as u32;
+        let mut data = Vec::with_capacity(terrain.n * terrain.n * 2);
+        for i in 0..terrain.n * terrain.n {
+            data.push(terrain.height[i]);
+            data.push(terrain.rock[i]);
+        }
+        let terrain_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("teren"),
+            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &terrain_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&data),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 8), rows_per_image: Some(n) },
+            wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        );
+        let terrain_view = terrain_tex.create_view(&Default::default());
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let eye_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oko"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let scene_mod = shader(&device, "scene", include_str!("shaders/scene.wgsl"));
+        let taa_mod = shader(&device, "taa", include_str!("shaders/taa.wgsl"));
+        let post_mod = shader(&device, "post", include_str!("shaders/post.wgsl"));
+        let eye_mod = shader(&device, "eye", include_str!("shaders/eye.wgsl"));
+        let scene_pipe = fs_pipeline(&device, "scene", &scene_mod, HDR_FORMAT);
+        let taa_pipe = fs_pipeline(&device, "taa", &taa_mod, HDR_FORMAT);
+        let post_pipe = fs_pipeline(&device, "post", &post_mod, out_format);
+        let eye_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("eye"),
+            layout: None,
+            module: &eye_mod,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let sky_lut = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky-view LUT"),
+            size: wgpu::Extent3d { width: 256, height: 128, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sky_view = sky_lut.create_view(&Default::default());
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let sky_pipe = fs_pipeline_entry(&device, "sky", &scene_mod, HDR_FORMAT, "fs_sky");
+        let sky_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky"),
+            layout: &sky_pipe.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let ocean = crate::ocean::Ocean::new(&device, &queue, "");
+        let ocean_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            ..Default::default()
+        });
+        let scene_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene"),
+            layout: &scene_pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&terrain_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sky_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sky_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ocean.view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&ocean_sampler) },
+            ],
+        });
+        let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            Some(GpuTimer {
+                qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("cas"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+                resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 16,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                read: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 16,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                state: Default::default(),
+                period_ns: queue.get_timestamp_period(),
+            })
+        } else {
+            log::warn!("GPU nepodporuje TIMESTAMP_QUERY, cas GPU nebude meren");
+            None
+        };
+        Renderer {
+            device,
+            queue,
+            out_format,
+            uniform,
+            eye_buf,
+            terrain_view,
+            sampler,
+            scene_pipe,
+            taa_pipe,
+            post_pipe,
+            eye_pipe,
+            scene_bg,
+            sky_pipe,
+            sky_bg,
+            _sky_lut: sky_lut,
+            sky_view,
+            timer,
+            ocean,
+            gpu_ms: 0.0,
+            targets: None,
+            internal_scale: 0.67,
+            frame: 0,
+            prev_cam: None,
+            reset: true,
+        }
+    }
+
+    fn ensure_targets(&mut self, out_w: u32, out_h: u32) {
+        let w = ((out_w as f32 * self.internal_scale) as u32).max(64);
+        let h = ((out_h as f32 * self.internal_scale) as u32).max(36);
+        if let Some(t) = &self.targets {
+            if t.w == w && t.h == h {
+                return;
+            }
+        }
+        let mk = |label: &str| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            texture_binding_view_dimension: None,
+            })
+        };
+        let hdr = mk("hdr");
+        let hist = [mk("hist0"), mk("hist1")];
+        let hdr_view = hdr.create_view(&Default::default());
+        let hist_view = [hist[0].create_view(&Default::default()), hist[1].create_view(&Default::default())];
+        let d = &self.device;
+        let taa_bg = [0usize, 1].map(|i| {
+            d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("taa"),
+                layout: &self.taa_pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+                    // čte předchozí historii (1-i), zapisuje do i
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&hist_view[1 - i]) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            })
+        });
+        let eye_bg = [0usize, 1].map(|i| {
+            d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("eye"),
+                layout: &self.eye_pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hist_view[i]) },
+                    wgpu::BindGroupEntry { binding: 2, resource: self.eye_buf.as_entire_binding() },
+                ],
+            })
+        });
+        let post_bg = [0usize, 1].map(|i| {
+            d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("post"),
+                layout: &self.post_pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hist_view[i]) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.eye_buf.as_entire_binding() },
+                ],
+            })
+        });
+        self.targets = Some(Targets { w, h, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg });
+        self.reset = true;
+    }
+
+    pub fn reset_history(&mut self) {
+        self.reset = true;
+    }
+
+    /// Vykreslí jeden snímek do `out` (swapchain nebo offscreen textura).
+    pub fn render(
+        &mut self,
+        out: &wgpu::TextureView,
+        out_w: u32,
+        out_h: u32,
+        cam: Camera,
+        world: &crate::world::World,
+        time_s: f32,
+        dt: f32,
+    ) {
+        self.ensure_targets(out_w, out_h);
+        let t = self.targets.as_ref().unwrap();
+        let (f, r, u) = cam.basis();
+        let prev = self.prev_cam.unwrap_or(cam);
+        let (pf, pr, pu) = prev.basis();
+        // Halton(2,3) jitter pro TAA
+        let halton = |mut i: u32, b: u32| {
+            let (mut f, mut res) = (1.0f32, 0.0f32);
+            while i > 0 {
+                f /= b as f32;
+                res += f * (i % b) as f32;
+                i /= b;
+            }
+            res
+        };
+        let ji = self.frame % 16 + 1;
+        let jitter = [halton(ji, 2) - 0.5, halton(ji, 3) - 0.5];
+        let sky = &world.sky;
+        let wth = &world.weather;
+        let tanf = (cam.fov_y * 0.5).tan();
+        let aspect = out_w as f32 / out_h as f32;
+        let gl = Globals {
+            cam_pos: [cam.pos.x, cam.pos.y, cam.pos.z, tanf],
+            cam_fwd: [f.x, f.y, f.z, aspect],
+            cam_right: [r.x, r.y, r.z, 0.0],
+            cam_up: [u.x, u.y, u.z, 0.0],
+            prev_pos: [prev.pos.x, prev.pos.y, prev.pos.z, 0.0],
+            prev_fwd: [pf.x, pf.y, pf.z, 0.0],
+            prev_right: [pr.x, pr.y, pr.z, 0.0],
+            prev_up: [pu.x, pu.y, pu.z, 0.0],
+            sun_dir: [sky.sun_dir.x, sky.sun_dir.y, sky.sun_dir.z, 0.0],
+            sun_e: [sky.sun_e.x, sky.sun_e.y, sky.sun_e.z, 0.0],
+            moon_dir: [sky.moon_dir.x, sky.moon_dir.y, sky.moon_dir.z, sky.moon_phase],
+            moon_e: [sky.moon_e.x, sky.moon_e.y, sky.moon_e.z, 0.0],
+            sky_amb: [sky.sky_ambient.x, sky.sky_ambient.y, sky.sky_ambient.z, wth.cloud],
+            weather: [wth.wind, wth.wind_dir, wth.wave_amp, wth.haze],
+            world: [world.terrain.size, world.terrain.n as f32, time_s, self.frame as f32],
+            res: [t.w as f32, t.h as f32, jitter[0], jitter[1]],
+            misc: [dt.max(1e-4), wth.wetness, if self.reset { 1.0 } else { 0.0 }, crate::ocean::PATCH],
+        };
+        self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&gl));
+        let cur = (self.frame % 2) as usize;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        use std::sync::atomic::Ordering;
+        let timing = self.timer.as_ref().filter(|t| t.state.load(Ordering::Acquire) == 0);
+        let pass = |enc: &mut wgpu::CommandEncoder,
+                    view: &wgpu::TextureView,
+                    pipe: &wgpu::RenderPipeline,
+                    bg: &wgpu::BindGroup,
+                    ts: Option<wgpu::RenderPassTimestampWrites>| {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(pipe);
+            rp.set_bind_group(0, bg, &[]);
+            rp.draw(0..3, 0..1);
+        };
+        let ts_begin = timing.map(|tm| wgpu::RenderPassTimestampWrites {
+            query_set: &tm.qs,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: None,
+        });
+        let ts_end = timing.map(|tm| wgpu::RenderPassTimestampWrites {
+            query_set: &tm.qs,
+            beginning_of_pass_write_index: None,
+            end_of_pass_write_index: Some(1),
+        });
+        self.ocean.encode(&self.queue, &mut enc, time_s, wth.wind, wth.wind_dir);
+        pass(&mut enc, &self.sky_view, &self.sky_pipe, &self.sky_bg, ts_begin);
+        pass(&mut enc, &t.hdr_view, &self.scene_pipe, &self.scene_bg, None);
+        pass(&mut enc, &t.hist_view[cur], &self.taa_pipe, &t.taa_bg[cur], None);
+        {
+            let mut cp = enc.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&self.eye_pipe);
+            cp.set_bind_group(0, &t.eye_bg[cur], &[]);
+            cp.dispatch_workgroups(1, 1, 1);
+        }
+        pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts_end);
+        if let Some(tm) = timing {
+            enc.resolve_query_set(&tm.qs, 0..2, &tm.resolve, 0);
+            enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 16);
+        }
+        self.queue.submit([enc.finish()]);
+        if let Some(tm) = timing {
+            tm.state.store(1, Ordering::Release);
+            let st = tm.state.clone();
+            tm.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                st.store(if r.is_ok() { 2 } else { 0 }, Ordering::Release);
+            });
+        }
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        if let Some(tm) = &self.timer {
+            if tm.state.load(Ordering::Acquire) == 2 {
+                if let Ok(v) = tm.read.slice(..).get_mapped_range() {
+                    let ts: &[u64] = bytemuck::cast_slice(&v);
+                    let ms = ts[1].saturating_sub(ts[0]) as f32 * tm.period_ns / 1.0e6;
+                    if ms > 0.0 && ms < 1000.0 {
+                        self.gpu_ms = if self.gpu_ms > 0.0 { self.gpu_ms * 0.9 + ms * 0.1 } else { ms };
+                    }
+                }
+                tm.read.unmap();
+                tm.state.store(0, Ordering::Release);
+            }
+        }
+        let _ = (&self.terrain_view, &self.sky_view);
+        self.prev_cam = Some(cam);
+        self.frame += 1;
+        self.reset = false;
+    }
+}

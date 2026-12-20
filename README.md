@@ -1,0 +1,109 @@
+# Terra engine – fáze F0 (základ)
+
+Fotorealistický simulátor světa v Rustu. Tato verze je **základ enginu (F0)** podle návrhu
+„Návrh enginu Terra“ (Claude Doc). Hratelný prototyp: procedurální tropický ostrov obklopený mořem.
+
+## Launcher (doporučeno)
+
+Dvojklik na **`Terra Launcher.bat`** otevře okno launcheru:
+
+- **Spustit**: přeloží a spustí engine (`cargo run --release`, průběh buildu je v konzoli).
+- **Aktualizovat**: stáhne nejnovější verzi z GitHubu (`eda9777cz-gif/terra`, větev `main`)
+  a přepíše soubory projektu. Složka `target` (cache buildu) zůstane, takže další build je rychlý.
+- **Otevřít složku**: otevře složku projektu.
+
+Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebuje jen Windows PowerShell
+(součást Windows) a pro spuštění enginu Rust z https://rustup.rs.
+
+## Spuštění bez launcheru (Windows, RTX 3060)
+
+1. Nainstaluj Rust: https://rustup.rs (stačí výchozí volby, toolchain MSVC).
+2. V této složce spusť:
+   ```
+   cargo run --release
+   ```
+   První build trvá několik minut, generování ostrova při startu ~1–2 s.
+
+### Ovládání
+
+| Klávesa | Akce |
+| --- | --- |
+| WASD, myš | pohyb, rozhlížení |
+| Shift | běh |
+| Mezerník | skok / plavání nahoru |
+| C nebo Ctrl | dolů (plavání, let) |
+| F | volný let (ladění) |
+| T | zrychlený čas (den za ~48 s) |
+| 1 až 4 | počasí: jasno, polojasno, zataženo, bouřka |
+| [ a ] | maximální interní rozlišení (výchozí 67 % + TAA) |
+| R | zapnout/vypnout dynamické rozlišení (výchozí zapnuto) |
+| Esc | uvolnit myš (klik ji zase zachytí) |
+
+V titulku okna je FPS, čas snímku, **skutečný čas GPU** (timestamp queries), denní doba, počasí a interní rozlišení.
+Dynamické rozlišení snižuje interní rozlišení, když GPU snímek přesáhne 15 ms, a zvyšuje ho pod 11,5 ms.
+
+### Snímek bez okna (testy, CI)
+
+```
+cargo run --release -- --shot out.png --w 1280 --h 720 --tod 16.8 --weather 1 --frames 24
+cargo run --release -- --shot top.png --cam -260,25,-120,2.2,-0.12 --tod 15
+```
+`--cam x,y,z,yaw,pitch` (yaw 0 = pohled na -Z), `--seed N` mění ostrov.
+Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEND=vulkan`.
+
+## Co F0 obsahuje
+
+- **Herní smyčka** s pevným krokem simulace 120 Hz a oddělenou smyčkou vykreslování.
+- **Generování terénu** (`src/gen.rs`): ostrovní maska + fBm, **hydraulická eroze kapkami**
+  (220 000 kapek), převzorkování na 2048² (0,5 m/texel), balvany v příbojové zóně s maskou materiálu.
+- **Atmosféra** (`src/atmo.rs`, `scene.wgsl`): sky-view LUT 256×128 přepočítaná 1× za snímek (průchod `fs_sky`), Rayleigh + Mie + ozon, slunce a měsíc z astronomického
+  modelu (zeměpisná šířka 14°, den v roce, fáze měsíce), hvězdy, airglow. Fyzikální jednotky:
+  osvětlení v luxech, jas v cd/m².
+- **Den a noc**: 1 herní den = 48 minut (T zrychlí).
+- **Volumetrické mraky**: ray march vrstvy 1,4–3,2 km, dvojitá Henyey-Greenstein, powder efekt,
+  stíny mraků na terénu.
+- **FFT oceán** (`src/ocean.rs`, `ocean.wgsl`): spektrum JONSWAP s kosinovým rozptylem směru podle
+  rychlosti a směru větru, inverzní FFT 256² na GPU (Stockham radix-2), dlaždice 220 m ve dvou oktávách, příboj a náběh na pláž, pěna, odraz (trasovaný
+  terén + obloha + mraky) a lom s absorpcí a rozptylem vody (Beer-Lambert), kaustiky na dně,
+  pohled pod hladinou.
+- **Terén**: měkké stíny ze slunce (trasování výškového pole), AO z výškové mapy, mokrý tmavý a lesklý
+  písek u vody (GGX), vlnky v písku, skála s lišejníkem, tráva ve vnitrozemí.
+- **Měření GPU a dynamické rozlišení**: timestamp queries kolem celého snímku, řízení interního rozlišení podle času GPU.
+- **TAA** s Haltonovým jitterem a reprojekcí (antialiasing + odšumění mraků).
+- **Oko**: adaptace na jas (rychlá na světlo, pomalejší do tmy), velikost zornice (Moon-Spencer),
+  jednoduchý glare kolem jasných zdrojů, mezopické/skotopické vidění (Purkyňův posun, ztráta barev).
+- **Hráč**: chůze po terénu, brodění, plavání se vztlakem, volný let.
+
+## Struktura
+
+```
+src/
+  main.rs      okno (winit 0.30), smyčka, vstup, headless režim --shot
+  ocean.rs     FFT oceán: spektrum JONSWAP (CPU) + inverzní FFT 256² na GPU
+  render.rs    wgpu 31: průchody scéna -> TAA -> adaptace oka (compute) -> výstup oka
+  world.rs     sdílený stav světa: terén, obloha, počasí (presety, plynulé přechody)
+  gen.rs       procedurální ostrov, eroze, balvany
+  atmo.rs      slunce, měsíc, transmitance, ambient z oblohy (CPU)
+  player.rs    controller hráče
+  math.rs      šum, smoothstep
+  shaders/
+    common.wgsl  sdílená uniform struktura G + fullscreen trojúhelník
+    scene.wgsl   trasování terénu, vody, atmosféry, mraků; stínování
+    ocean.wgsl   vývoj spektra a Stockham FFT (compute)
+    taa.wgsl     časová akumulace
+    eye.wgsl     adaptace oka (compute)
+    post.wgsl    glare, skotopické vidění, expozice, ACES
+```
+
+## Známá omezení F0 (rozdíly proti návrhu)
+
+- Oceán má jednu FFT kaskádu (dlaždice 220 m vzorkovaná ve dvou měřítkách), ne tři; bez horizontálního posunu (choppy waves).
+- Atmosféra má jen sky-view LUT; transmitance, multiple-scattering a aerial-perspective LUT
+  (Hillaire 2020) chybí. Mnohonásobný rozptyl je konstantní kompenzace (×2).
+- Trasování je softwarové (výškové pole ve fragment shaderu). Hardwarový ray tracing (ray query),
+  objekty, palmy, ReSTIR a radiance cache patří do F1.
+- Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
+- Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
+- Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
+- Zatím bez zvuku, vegetace jako geometrie a interakcí (házení, kácení) – vše F1.
+- Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

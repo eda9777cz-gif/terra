@@ -1,0 +1,590 @@
+// Průchod scény: trasování výškového terénu, vodní hladiny (odraz + lom), atmosféry a mraků.
+// Výstup: HDR jas v cd/m² (rgb) a vzdálenost (a) pro časovou reprojekci.
+// F0: softwarové trasování (heightfield march). F1 přidá TLAS/ray query pro objekty.
+
+@group(0) @binding(0) var<uniform> g: G;
+@group(0) @binding(1) var terrainTex: texture_2d<f32>;
+@group(0) @binding(2) var skyLut: texture_2d<f32>;
+@group(0) @binding(3) var skySamp: sampler;
+@group(0) @binding(4) var oceanTex: texture_2d<f32>;
+@group(0) @binding(5) var oceanSamp: sampler;
+
+const FAR: f32 = 60000.0;
+const TERRAIN_TOP: f32 = 45.0;
+const CLOUD_BASE: f32 = 1400.0;
+const CLOUD_TOP: f32 = 3200.0;
+const EARTH_R: f32 = 6360000.0;
+const ATMO_R: f32 = 6420000.0;
+const RAY_B: vec3f = vec3f(5.802e-6, 13.558e-6, 33.1e-6);
+const MIE_S: f32 = 3.996e-6;
+const MIE_E: f32 = 4.44e-6;
+const OZONE: vec3f = vec3f(0.650e-6, 1.881e-6, 0.085e-6);
+// voda: absorpce a rozptyl (1/m), čistá tropická voda
+const W_ABS: vec3f = vec3f(0.42, 0.065, 0.028);
+const W_SCA: vec3f = vec3f(0.006, 0.008, 0.012);
+
+// ---------------------------------------------------------------- šum
+fn hash12(p: vec2f) -> f32 {
+  var p3 = fract(vec3f(p.x, p.y, p.x) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+fn hash13(q: vec3f) -> f32 {
+  var p3 = fract(q * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+fn noise2(p: vec2f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2f(1.0, 0.0)), u.x),
+             mix(hash12(i + vec2f(0.0, 1.0)), hash12(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+fn noise3(p: vec3f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = mix(hash13(i), hash13(i + vec3f(1.0, 0.0, 0.0)), u.x);
+  let b = mix(hash13(i + vec3f(0.0, 1.0, 0.0)), hash13(i + vec3f(1.0, 1.0, 0.0)), u.x);
+  let c = mix(hash13(i + vec3f(0.0, 0.0, 1.0)), hash13(i + vec3f(1.0, 0.0, 1.0)), u.x);
+  let d = mix(hash13(i + vec3f(0.0, 1.0, 1.0)), hash13(i + vec3f(1.0, 1.0, 1.0)), u.x);
+  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+}
+fn fbm2(p0: vec2f, oct: i32) -> f32 {
+  var p = p0;
+  var s = 0.0;
+  var a = 0.5;
+  var n = 0.0;
+  for (var i = 0; i < oct; i++) {
+    s += noise2(p) * a;
+    n += a;
+    a *= 0.5;
+    p = vec2f(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + vec2f(3.1, -1.7);
+  }
+  return s / n;
+}
+fn fbm3(p0: vec3f, oct: i32) -> f32 {
+  var p = p0;
+  var s = 0.0;
+  var a = 0.5;
+  var n = 0.0;
+  for (var i = 0; i < oct; i++) {
+    s += noise3(p) * a;
+    n += a;
+    a *= 0.5;
+    p = p * 2.03 + vec3f(1.7, -3.1, 2.3);
+  }
+  return s / n;
+}
+
+// ---------------------------------------------------------------- terén
+fn hload(x: i32, z: i32) -> vec2f {
+  let n = i32(g.world.y);
+  return textureLoad(terrainTex, vec2i(clamp(x, 0, n - 1), clamp(z, 0, n - 1)), 0).rg;
+}
+fn terr(xz: vec2f) -> vec2f {
+  let n = g.world.y;
+  let gp = (xz / g.world.x + 0.5) * n - 0.5;
+  if (gp.x < 0.0 || gp.y < 0.0 || gp.x > n - 1.0 || gp.y > n - 1.0) {
+    return vec2f(-30.0, 0.0);
+  }
+  let i = vec2i(floor(gp));
+  let f = gp - floor(gp);
+  let a = hload(i.x, i.y);
+  let b = hload(i.x + 1, i.y);
+  let c = hload(i.x, i.y + 1);
+  let d = hload(i.x + 1, i.y + 1);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+fn th(xz: vec2f) -> f32 {
+  return terr(xz).x;
+}
+fn tnormal(xz: vec2f) -> vec3f {
+  let e = g.world.x / g.world.y;
+  let hx = th(xz + vec2f(e, 0.0)) - th(xz - vec2f(e, 0.0));
+  let hz = th(xz + vec2f(0.0, e)) - th(xz - vec2f(0.0, e));
+  return normalize(vec3f(-hx, 2.0 * e, -hz));
+}
+
+fn traceTerrain(ro: vec3f, rd: vec3f, tmax: f32) -> f32 {
+  var t = 0.0;
+  if (ro.y > TERRAIN_TOP) {
+    if (rd.y >= 0.0) { return -1.0; }
+    t = (ro.y - TERRAIN_TOP) / -rd.y;
+  }
+  var lt = t;
+  for (var i = 0; i < 220; i++) {
+    if (t > tmax) { return -1.0; }
+    let p = ro + rd * t;
+    if (rd.y > 0.0 && p.y > TERRAIN_TOP) { return -1.0; }
+    let h = p.y - th(p.xz);
+    if (h < 0.0) {
+      var a = lt;
+      var b = t;
+      for (var k = 0; k < 7; k++) {
+        let m = (a + b) * 0.5;
+        let pm = ro + rd * m;
+        if (pm.y - th(pm.xz) < 0.0) { b = m; } else { a = m; }
+      }
+      return b;
+    }
+    lt = t;
+    t += max(h * 0.4, 0.015 + t * 0.0015);
+  }
+  return -1.0;
+}
+
+fn terrainShadow(p: vec3f, L: vec3f) -> f32 {
+  if (L.y < -0.01) { return 0.0; }
+  var res = 1.0;
+  var t = 0.25;
+  for (var i = 0; i < 48; i++) {
+    let q = p + L * t;
+    if (q.y > TERRAIN_TOP) { break; }
+    let h = q.y - th(q.xz);
+    if (h < 0.0) { return 0.0; }
+    res = min(res, 40.0 * h / t);
+    t += max(h * 0.5, 0.1 + t * 0.05);
+    if (t > 500.0) { break; }
+  }
+  return clamp(res, 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------- voda
+// FFT oceán (Tessendorf, JONSWAP): textura (výška, dh/dx, dh/dz) z compute průchodu ocean.wgsl.
+// Dvě oktávy z jedné dlaždice (druhá zmenšená a pootočená) skryjí opakování.
+fn waves(xz: vec2f, t: f32) -> vec3f {
+  let L = g.misc.w;
+  let a = textureSampleLevel(oceanTex, oceanSamp, xz / L, 0.0).xyz;
+  let r = mat2x2f(0.8, -0.6, 0.6, 0.8);
+  let s2 = 0.29;
+  let q = r * xz;
+  let b = textureSampleLevel(oceanTex, oceanSamp, q / (L * s2) + vec2f(0.37, 0.61), 0.0).xyz;
+  // b: výška škálovaná s2, sklony otočené zpět do světových os
+  let bs = transpose(r) * b.yz;
+  return vec3f(a.x + b.x * s2 * 0.6, a.y + bs.x * 0.6, a.z + bs.y * 0.6);
+}
+
+// x = výška hladiny, y,z = gradient, w = pěna 0..1
+fn waterH(xz: vec2f) -> vec4f {
+  let t = g.world.z;
+  let depth = -th(xz);
+  let damp = smoothstep(-0.3, 6.0, depth);
+  let w = waves(xz, t) * damp;
+  // příboj: vlna postupující ke břehu (fáze klesá s hloubkou), náběh po pláži
+  let ph = depth * 1.05 + t * 0.85 + noise2(xz * 0.045) * 7.0;
+  let s = 0.5 + 0.5 * sin(ph);
+  let env = exp(-max(depth, 0.0) * 0.45) * exp(-max(-depth, 0.0) * 2.4);
+  let swash = (0.12 + g.weather.z * 0.7) * env * s * s;
+  let crest = exp(-max(depth, 0.0) * 1.3) * exp(-max(-depth, 0.0) * 2.4) * smoothstep(0.7, 1.0, s) * smoothstep(-0.5, 0.8, depth);
+  return vec4f(w.x + swash, w.y, w.z, crest);
+}
+
+fn traceWater(ro: vec3f, rd: vec3f) -> f32 {
+  let top = 1.4;
+  let bot = -1.0;
+  if (ro.y > top && rd.y >= 0.0) { return -1.0; }
+  var t = 0.0;
+  if (ro.y > top) { t = (ro.y - top) / -rd.y; }
+  var t1 = 4000.0;
+  if (rd.y < 0.0) { t1 = min(t1, (ro.y - bot) / -rd.y); }
+  if (t > 900.0) {
+    if (rd.y < 0.0) { return ro.y / -rd.y; }
+    return -1.0;
+  }
+  var lt = t;
+  for (var i = 0; i < 64; i++) {
+    let p = ro + rd * t;
+    let f = p.y - waterH(p.xz).x;
+    if (f < 0.0) {
+      var a = lt;
+      var b = t;
+      for (var k = 0; k < 6; k++) {
+        let m = (a + b) * 0.5;
+        let pm = ro + rd * m;
+        if (pm.y - waterH(pm.xz).x < 0.0) { b = m; } else { a = m; }
+      }
+      return b;
+    }
+    if (t > t1) { break; }
+    lt = t;
+    t += max(f * 0.55, 0.04 + t * 0.012);
+  }
+  if (rd.y < 0.0) { return ro.y / -rd.y; }
+  return -1.0;
+}
+
+// ---------------------------------------------------------------- atmosféra
+fn sphereExit(o: vec3f, d: vec3f, r: f32) -> f32 {
+  let b = dot(o, d);
+  let c = dot(o, o) - r * r;
+  let disc = b * b - c;
+  if (disc < 0.0) { return 0.0; }
+  return -b + sqrt(disc);
+}
+fn airMass(h: f32, cosl: f32, scale: f32) -> f32 {
+  let c = max(cosl, -0.1);
+  let am = 1.0 / (c + 0.15 * pow(max(93.885 - degrees(acos(c)), 0.1), -1.253));
+  return am * scale * exp(-h / scale);
+}
+fn scatter(rd: vec3f, L: vec3f, E: vec3f) -> vec3f {
+  if (dot(E, vec3f(1.0)) <= 0.0 && L.y < -0.3) { return vec3f(0.0); }
+  let o = vec3f(0.0, EARTH_R + 2.0, 0.0);
+  let d = normalize(vec3f(rd.x, max(rd.y, 0.0), rd.z));
+  let len = min(sphereExit(o, d, ATMO_R), 220000.0);
+  let steps = 14;
+  let dt = len / f32(steps);
+  let mu = dot(d, L);
+  let phR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+  let gg = 0.8;
+  let phM = 3.0 / (8.0 * PI) * ((1.0 - gg * gg) * (1.0 + mu * mu)) / ((2.0 + gg * gg) * pow(1.0 + gg * gg - 2.0 * gg * mu, 1.5));
+  var od = vec3f(0.0);
+  var sum = vec3f(0.0);
+  for (var i = 0; i < steps; i++) {
+    let p = o + d * ((f32(i) + 0.5) * dt);
+    let h = max(length(p) - EARTH_R, 0.0);
+    let rr = exp(-h / 8000.0);
+    let rm = exp(-h / 1200.0);
+    let ro3 = max(1.0 - abs(h - 25000.0) / 15000.0, 0.0);
+    od += (RAY_B * rr + vec3f(MIE_E) * rm + OZONE * ro3) * dt;
+    let cosl = dot(normalize(p), L);
+    let odl = RAY_B * airMass(h, cosl, 8000.0) + vec3f(MIE_E) * airMass(h, cosl, 1200.0);
+    let tl = exp(-odl) * smoothstep(-0.12, 0.02, cosl);
+    sum += exp(-od) * tl * (RAY_B * rr * phR + vec3f(MIE_S * rm * phM)) * dt;
+  }
+  return sum * E * 2.0; // kompenzace mnohonásobného rozptylu (F1: LUT Hillaire 2020)
+}
+fn transmit(L: vec3f) -> vec3f {
+  let odl = RAY_B * airMass(0.0, L.y, 8000.0) + vec3f(MIE_E) * airMass(0.0, L.y, 1200.0);
+  return exp(-odl);
+}
+
+const SUN_E0: f32 = 128000.0;
+const MOON_E0: f32 = 0.32;
+
+// Sky-view LUT (256x128): azimut x elevace (sqrt mapování kvůli detailu u obzoru), přepočet 1x za snímek.
+fn skyBaseCompute(rd: vec3f) -> vec3f {
+  let cov = g.sky_amb.w;
+  var c = scatter(rd, g.sun_dir.xyz, vec3f(SUN_E0)) + scatter(rd, g.moon_dir.xyz, vec3f(MOON_E0 * pow(g.moon_dir.w, 1.5)));
+  // mraky ztlumí a zašednou oblohu (difuzní příspěvek mraků přidá samotný ray march)
+  c = mix(c, vec3f(luminance(c)), cov * 0.5) * (1.0 - 0.25 * cov);
+  // noční základ: airglow
+  return c + vec3f(0.00025, 0.0003, 0.00045);
+}
+fn skyBase(rd: vec3f) -> vec3f {
+  let az = atan2(rd.z, rd.x) / (2.0 * PI) + 0.5;
+  let el = asin(clamp(rd.y, 0.0, 1.0)) / (0.5 * PI);
+  return textureSampleLevel(skyLut, skySamp, vec2f(az, sqrt(el)), 0.0).rgb;
+}
+@fragment
+fn fs_sky(in: VSOut) -> @location(0) vec4f {
+  let az = (in.uv.x - 0.5) * 2.0 * PI;
+  let el = in.uv.y * in.uv.y * 0.5 * PI;
+  let rd = vec3f(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+  return vec4f(skyBaseCompute(rd), 1.0);
+}
+
+// obloha bez mraků; `disks` = kreslit sluneční a měsíční disk
+fn sky(rd: vec3f, disks: bool) -> vec3f {
+  let sunL = g.sun_dir.xyz;
+  let moonL = g.moon_dir.xyz;
+  let cov = g.sky_amb.w;
+  var c = skyBase(rd);
+  let hor = max(rd.y, 0.0);
+  if (disks && rd.y > -0.01) {
+    let tr = transmit(sunL);
+    // slunce: úhlový poloměr 0.00465 rad, okrajové ztmavení
+    let cs = dot(rd, sunL);
+    let ang = acos(clamp(cs, -1.0, 1.0));
+    if (ang < 0.00465 && sunL.y > -0.01) {
+      let r = ang / 0.00465;
+      let limb = 1.0 - 0.6 * (1.0 - sqrt(max(1.0 - r * r, 0.0)));
+      c += min(tr * SUN_E0 / 6.8e-5 * limb, vec3f(60000.0)) * (1.0 - cov * 0.9);
+    }
+    // měsíc: koule osvětlená sluncem -> fáze vzniká geometricky
+    let cm = dot(rd, moonL);
+    let angm = acos(clamp(cm, -1.0, 1.0));
+    if (angm < 0.0045 && moonL.y > -0.01) {
+      let side = normalize(cross(moonL, vec3f(0.0, 1.0, 0.0)));
+      let upm = cross(side, moonL);
+      let q = vec2f(dot(rd - moonL * cm, side), dot(rd - moonL * cm, upm)) / sin(0.0045);
+      let z = sqrt(max(1.0 - dot(q, q), 0.0));
+      let nrm = normalize(side * q.x + upm * q.y - moonL * z);
+      // směr k slunci od měsíce pro danou fázi
+      let ph = g.moon_dir.w;
+      let toSun = normalize(-moonL * (2.0 * ph - 1.0) + side * sqrt(max(1.0 - (2.0 * ph - 1.0) * (2.0 * ph - 1.0), 0.0)));
+      let lit = max(dot(nrm, toSun), 0.0);
+      let albedo = 0.09 + 0.06 * noise2(q * 6.0 + 3.0) + 0.04 * noise2(q * 17.0);
+      c += transmit(moonL) * SUN_E0 * albedo * lit / PI * 1.0e-5 * 4.0 * (1.0 - cov * 0.9) + vec3f(0.0001);
+    }
+    // hvězdy
+    let sp = rd * 420.0;
+    let cell = floor(sp);
+    let hs = hash13(cell);
+    if (hs > 0.9965) {
+      let ctr = cell + vec3f(hash13(cell + 1.7), hash13(cell + 3.1), hash13(cell + 5.9));
+      let dd = length(sp - ctr);
+      let mag = pow((hs - 0.9965) / 0.0035, 6.0);
+      let temp = hash13(cell + 9.0);
+      let tint = mix(vec3f(1.0, 0.8, 0.6), vec3f(0.7, 0.85, 1.0), temp);
+      c += tint * 0.6 * mag * exp(-dd * dd * 9.0) * smoothstep(0.0, 0.15, hor) * (1.0 - cov);
+    }
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------- mraky
+fn windOffset() -> vec3f {
+  return vec3f(cos(g.weather.y), 0.0, sin(g.weather.y)) * g.world.z * g.weather.x * 2.0;
+}
+fn cloudDens(p: vec3f) -> f32 {
+  let hf = (p.y - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE);
+  if (hf < 0.0 || hf > 1.0) { return 0.0; }
+  let cov = g.sky_amb.w;
+  let q = p + windOffset();
+  let base = fbm3(q * 0.00032, 4);
+  let grad = smoothstep(0.0, 0.1, hf) * smoothstep(1.0, 0.35, hf);
+  var d = (base - (1.0 - cov * 0.62) + 0.02) * 2.2 * grad;
+  if (d <= 0.0) { return 0.0; }
+  d -= (fbm3(q * 0.0021 + vec3f(0.0, g.world.z * 0.02, 0.0), 2) - 0.45) * 0.4 * (1.0 - d);
+  return clamp(d, 0.0, 1.0);
+}
+fn hg(mu: f32, k: f32) -> f32 {
+  return (1.0 - k * k) / (4.0 * PI * pow(1.0 + k * k - 2.0 * k * mu, 1.5));
+}
+// rgb = rozptýlený jas mraků, a = propustnost
+fn clouds(ro: vec3f, rd: vec3f, jit: f32) -> vec4f {
+  if (rd.y < 0.015 || g.sky_amb.w < 0.01) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let t0 = (CLOUD_BASE - ro.y) / rd.y;
+  let t1 = min((CLOUD_TOP - ro.y) / rd.y, t0 + 14000.0);
+  let steps = 40;
+  let dt = (t1 - t0) / f32(steps);
+  let L = g.sun_dir.xyz;
+  let mu = dot(rd, L);
+  let phase = mix(hg(mu, 0.75), hg(mu, -0.25), 0.35);
+  let mphase = mix(hg(dot(rd, g.moon_dir.xyz), 0.75), hg(dot(rd, g.moon_dir.xyz), -0.25), 0.35);
+  var T = 1.0;
+  var S = vec3f(0.0);
+  var t = t0 + dt * jit;
+  for (var i = 0; i < steps; i++) {
+    let p = ro + rd * t;
+    let d = cloudDens(p);
+    if (d > 0.002) {
+      let sigma = d * 0.045;
+      var od = 0.0;
+      for (var k = 1; k <= 5; k++) {
+        od += cloudDens(p + L * (f32(k) * 110.0)) * 0.045 * 110.0;
+      }
+      let tl = exp(-od) + 0.35 * exp(-od * 0.2); // aproximace mnohonásobného rozptylu
+      let powder = 1.0 - exp(-od * 2.0 - 0.3);
+      let hf = (p.y - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE);
+      let lsun = g.sun_e.rgb * phase * tl * powder * 1.6;
+      let lmoon = g.moon_e.rgb * mphase * tl;
+      let lamb = g.sky_amb.rgb / PI * (0.35 + 0.65 * hf);
+      let a = 1.0 - exp(-sigma * dt);
+      S += T * (lsun + lmoon + lamb) * a;
+      T *= 1.0 - a;
+      if (T < 0.02) { break; }
+    }
+    t += dt;
+  }
+  let fade = exp(-t0 / 28000.0);
+  return vec4f(S * fade, mix(1.0, T, fade));
+}
+fn cloudShadow(p: vec3f) -> f32 {
+  let L = g.sun_dir.xyz;
+  if (L.y < 0.05 || g.sky_amb.w < 0.01) { return 1.0; }
+  let q = p + L * ((CLOUD_BASE + 500.0 - p.y) / L.y);
+  let q2 = p + L * ((CLOUD_BASE + 1100.0 - p.y) / L.y);
+  return exp(-(cloudDens(q) + cloudDens(q2)) * 0.045 * 450.0);
+}
+
+// ---------------------------------------------------------------- stínování
+fn caustics(xz: vec2f) -> f32 {
+  let t = g.world.z;
+  let a = noise2(xz * 0.9 + vec2f(t * 0.35, t * 0.2));
+  let b = noise2(xz * 1.3 - vec2f(t * 0.25, -t * 0.3) + 5.0);
+  let c = 1.0 - abs(a - b) * 2.2;
+  return 0.65 + 1.4 * pow(clamp(c, 0.0, 1.0), 7.0);
+}
+
+fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
+  let tr = terr(p.xz);
+  let rock = tr.y;
+  var n = tnormal(p.xz);
+  let wet = max(smoothstep(0.9, 0.15, p.y - waterLevel), g.misc.y);
+  // jemný detail: vlnky v písku, zrnitost kamene
+  let e = 0.08;
+  let rip = vec2f(noise2(p.xz * vec2f(1.6, 0.7) + 2.0) - noise2(p.xz * vec2f(1.6, 0.7) + vec2f(2.0 + e, 2.0)),
+                  noise2(p.xz * 3.1) - noise2(p.xz * 3.1 + vec2f(0.0, e)));
+  n = normalize(n + vec3f(rip.x, 0.0, rip.y) * (0.6 * (1.0 - rock) + 0.25 * rock));
+
+  let slope = 1.0 - n.y;
+  let nz = fbm2(p.xz * 0.35, 3);
+  let sandDry = mix(vec3f(0.46, 0.39, 0.29), vec3f(0.56, 0.48, 0.36), nz);
+  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), wet);
+  let grassAmt = smoothstep(2.6, 4.2, p.y) * smoothstep(0.35, 0.15, slope) * smoothstep(0.35, 0.6, fbm2(p.xz * 0.08, 3) + 0.15);
+  let grass = mix(vec3f(0.16, 0.23, 0.07), vec3f(0.33, 0.31, 0.13), fbm2(p.xz * 0.5, 2));
+  let lich = smoothstep(0.58, 0.66, fbm2(p.xz * 2.6 + p.y * 1.3, 4));
+  var rockCol = mix(vec3f(0.42, 0.39, 0.35), vec3f(0.12, 0.11, 0.10), lich * 0.85);
+  rockCol *= mix(1.0, 0.55, wet);
+  let steep = smoothstep(0.45, 0.7, slope) * smoothstep(1.5, 3.5, p.y);
+  var albedo = mix(sand, grass, grassAmt);
+  albedo = mix(albedo, rockCol, max(rock, steep));
+  let under = p.y < waterLevel - 0.05;
+  if (under) {
+    albedo *= vec3f(0.85, 0.95, 0.9);
+  }
+
+  let L = g.sun_dir.xyz;
+  let ndl = max(dot(n, L), 0.0);
+  var shadow = 0.0;
+  if (ndl > 0.0 && g.sun_e.g > 0.0) {
+    shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
+  }
+  var sunE = g.sun_e.rgb * shadow;
+  var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
+  var ambE = g.sky_amb.rgb;
+  // horizontální AO z výškové mapy (4 směry)
+  var occ = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let a = f32(k) * 1.5708 + 0.4;
+    let o = vec2f(cos(a), sin(a));
+    occ += max(th(p.xz + o * 1.5) - p.y, 0.0) / 1.5 + max(th(p.xz + o * 5.0) - p.y, 0.0) / 5.0;
+  }
+  let ao = clamp(1.0 - occ * 0.22, 0.25, 1.0);
+  if (under) {
+    let dpt = waterLevel - p.y;
+    let att = exp(-(W_ABS + W_SCA) * dpt / max(L.y, 0.25));
+    sunE *= att * caustics(p.xz);
+    moonE *= att;
+    ambE *= exp(-(W_ABS + W_SCA) * dpt * 1.6);
+  }
+  let bounce = g.sun_e.rgb * 0.06 * max(n.y, 0.0) * vec3f(0.8, 0.7, 0.55) * (1.0 - g.sky_amb.w * 0.5);
+  var col = albedo / PI * (sunE * ndl + moonE + (ambE * (0.55 + 0.45 * n.y) + bounce) * ao);
+  // lesk mokrého písku a kamene (GGX, F0 = 0.02 vodní film)
+  let rough = mix(0.8, 0.18, wet);
+  let h = normalize(L - rd);
+  let nh = max(dot(n, h), 0.0);
+  let a2 = rough * rough * rough * rough;
+  let dd = nh * nh * (a2 - 1.0) + 1.0;
+  let D = a2 / (PI * dd * dd);
+  let F = 0.02 + 0.98 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
+  col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
+  return col;
+}
+
+fn fog(col: vec3f, t: f32, rd: vec3f, skyc: vec3f) -> vec3f {
+  let k = 1.0 - exp(-t * (g.weather.w + 0.000015));
+  return mix(col, skyc, k);
+}
+
+// odraz z vody: terén nebo obloha (bez mraků, ty se jen naznačí)
+fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
+  var r = r0;
+  if (r.y < 0.003) { r = normalize(vec3f(r.x, 0.003, r.z)); }
+  let t = traceTerrain(p, r, 450.0);
+  let sk = sky(r, true);
+  if (t > 0.0) {
+    return fog(shadeTerrain(p + r * t, r, 0.0), t, r, sky(r, false));
+  }
+  let cl = clouds(p, r, 0.5);
+  return sk * cl.a + cl.rgb;
+}
+
+fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
+  let w = waterH(p.xz);
+  var n = normalize(vec3f(-w.y, 1.0, -w.z));
+  let tt = g.world.z;
+  let fade = exp(-dist * 0.012);
+  let m1 = vec2f(noise2(p.xz * 1.7 + vec2f(tt * 0.9, tt * 0.4)), noise2(p.xz * 1.7 + vec2f(-tt * 0.5, tt * 0.8) + 9.0)) - 0.5;
+  let m2 = vec2f(noise2(p.xz * 5.3 + vec2f(tt * 1.4, 0.0)), noise2(p.xz * 5.3 + vec2f(0.0, tt * 1.3) + 4.0)) - 0.5;
+  n = normalize(n + vec3f(m1.x + m2.x * 0.5, 0.0, m1.y + m2.y * 0.5) * (0.12 + g.weather.x * 0.012) * fade);
+  if (dot(n, -rd) < 0.02) { n = normalize(n + (-rd) * 0.1); }
+  let cosi = clamp(dot(-rd, n), 0.0, 1.0);
+  let F = 0.02 + 0.98 * pow(1.0 - cosi, 5.0);
+  let refl = reflectColor(p + n * 0.03, reflect(rd, n));
+
+  // lom: pohled na dno přes vodní sloupec (Beer-Lambert + rozptyl)
+  let rr = refract(rd, n, 1.0 / 1.333);
+  let tb = traceTerrain(p, rr, 70.0);
+  var floorc = vec3f(0.0);
+  var path = 70.0;
+  if (tb > 0.0) {
+    path = tb;
+    floorc = shadeTerrain(p + rr * tb, rr, w.x);
+  }
+  let ext = W_ABS + W_SCA;
+  let trans = exp(-ext * path);
+  let L = g.sun_dir.xyz;
+  let inLight = (g.sun_e.rgb * 0.08 + g.moon_e.rgb * 0.08 + g.sky_amb.rgb / PI) * exp(-ext * 1.5);
+  let inscat = inLight * (W_SCA / ext) * (1.0 - trans);
+  let refr = floorc * trans + inscat;
+  var col = mix(refr, refl, F);
+
+  // pěna: tenká voda u břehu + hřebeny příboje
+  let thin = w.x - th(p.xz);
+  let bub = fbm2(p.xz * 2.2 + vec2f(tt * 0.15, -tt * 0.1), 4);
+  let lace = smoothstep(0.42, 0.6, bub + w.w * 0.35);
+  let foamAmt = clamp(smoothstep(0.35, 0.02, thin) * lace + w.w * lace * 0.9, 0.0, 1.0) * 0.92;
+  let sh = cloudShadow(p);
+  let foamE = g.sun_e.rgb * max(L.y, 0.0) * sh + g.sky_amb.rgb + g.moon_e.rgb * max(g.moon_dir.y, 0.0);
+  col = mix(col, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamAmt);
+  return col;
+}
+
+// ---------------------------------------------------------------- hlavní
+@fragment
+fn fs(in: VSOut) -> @location(0) vec4f {
+  let px = in.pos.xy + g.res.zw;
+  let ndc = vec2f(px.x / g.res.x * 2.0 - 1.0, 1.0 - px.y / g.res.y * 2.0);
+  let tanf = g.cam_pos.w;
+  let rd = normalize(g.cam_fwd.xyz + g.cam_right.xyz * ndc.x * tanf * g.cam_fwd.w + g.cam_up.xyz * ndc.y * tanf);
+  let ro = g.cam_pos.xyz;
+  let jit = hash12(in.pos.xy + vec2f(g.world.w * 7.31, g.world.w * 3.17));
+
+  let skyc = sky(rd, false);
+  let camWater = waterH(ro.xz).x;
+
+  // kamera pod hladinou
+  if (ro.y < camWater) {
+    let tt = traceTerrain(ro, rd, 120.0);
+    var col = vec3f(0.0);
+    var dist = 120.0;
+    if (tt > 0.0 && (rd.y <= 0.0 || tt < (camWater - ro.y) / max(rd.y, 1e-4))) {
+      dist = tt;
+      col = shadeTerrain(ro + rd * tt, rd, camWater);
+    } else if (rd.y > 0.0) {
+      dist = (camWater - ro.y) / rd.y;
+      let r = refract(rd, vec3f(0.0, -1.0, 0.0), 1.333);
+      if (dot(r, r) > 0.0) {
+        col = sky(r, true) * 0.95;
+      } else {
+        col = g.sky_amb.rgb / PI * 0.05 * vec3f(0.2, 0.6, 0.7);
+      }
+    }
+    let ext = W_ABS + W_SCA;
+    let tr = exp(-ext * dist);
+    let inl = (g.sun_e.rgb * 0.1 + g.sky_amb.rgb / PI) * exp(-ext * max(-ro.y, 0.0)) * (W_SCA / ext);
+    return vec4f(col * tr + inl * (1.0 - tr), min(dist, FAR));
+  }
+
+  let tw = traceWater(ro, rd);
+  var tmax = 6000.0;
+  if (tw > 0.0) { tmax = tw; }
+  let tt = traceTerrain(ro, rd, tmax);
+  var col = vec3f(0.0);
+  var dist = FAR;
+  if (tt > 0.0) {
+    dist = tt;
+    col = fog(shadeTerrain(ro + rd * tt, rd, 0.0), tt, rd, skyc);
+  } else if (tw > 0.0) {
+    dist = tw;
+    col = fog(shadeWater(ro + rd * tw, rd, tw), tw, rd, skyc);
+  } else {
+    let cl = clouds(ro, rd, jit);
+    col = sky(rd, true) * cl.a + cl.rgb;
+  }
+  return vec4f(min(col, vec3f(60000.0)), min(dist, FAR));
+}

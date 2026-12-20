@@ -1,0 +1,112 @@
+//! Hráč: kinematický controller nad výškovou mapou, plavání se vztlakem, volný let pro ladění.
+
+use crate::gen::Terrain;
+use glam::Vec3;
+
+#[derive(Default, Clone, Copy)]
+pub struct Input {
+    pub forward: f32,
+    pub right: f32,
+    pub up: bool,
+    pub down: bool,
+    pub sprint: bool,
+    pub jump: bool,
+}
+
+pub struct Player {
+    /// pozice chodidel
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fly: bool,
+    pub on_ground: bool,
+    pub eye_height: f32,
+}
+
+impl Player {
+    pub fn new(pos: Vec3, yaw: f32) -> Self {
+        Player { pos, vel: Vec3::ZERO, yaw, pitch: -0.05, fly: false, on_ground: false, eye_height: 1.7 }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        self.pos + Vec3::Y * self.eye_height
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), -self.yaw.cos() * self.pitch.cos())
+    }
+
+    pub fn step(&mut self, dt: f32, inp: &Input, terrain: &Terrain) {
+        let flat_f = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
+        let flat_r = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let mut wish = flat_f * inp.forward + flat_r * inp.right;
+        if wish.length_squared() > 1.0 {
+            wish = wish.normalize();
+        }
+        if self.fly {
+            let speed = if inp.sprint { 40.0 } else { 10.0 };
+            let mut v = (self.forward() * inp.forward + flat_r * inp.right) * speed;
+            if inp.up {
+                v.y += speed;
+            }
+            if inp.down {
+                v.y -= speed;
+            }
+            self.vel = v;
+            self.pos += v * dt;
+            return;
+        }
+        let ground = terrain.height_at(self.pos.x, self.pos.z);
+        let water = 0.0;
+        let depth = water - ground;
+        let submerged = (water - self.pos.y).clamp(0.0, 1.8); // kolik těla je pod vodou
+        let swimming = submerged > 1.25;
+
+        if swimming {
+            // plavání: vztlak téměř vyrovná tíhu, silný odpor vody
+            let speed = if inp.sprint { 2.2 } else { 1.4 };
+            let target = wish * speed;
+            self.vel.x += (target.x - self.vel.x) * (1.0 - (-dt * 3.0).exp());
+            self.vel.z += (target.z - self.vel.z) * (1.0 - (-dt * 3.0).exp());
+            let buoyancy = 9.81 * (submerged / 1.45); // hustota těla ~0.98 vody
+            self.vel.y += (buoyancy - 9.81) * dt;
+            if inp.jump || inp.up {
+                self.vel.y += 6.0 * dt;
+            }
+            if inp.down {
+                self.vel.y -= 6.0 * dt;
+            }
+            self.vel.y *= (-dt * 2.5).exp();
+        } else {
+            let wade = (submerged / 1.25).clamp(0.0, 1.0); // brodění zpomaluje
+            let speed = (if inp.sprint { 7.5 } else { 4.2 }) * (1.0 - 0.6 * wade);
+            let target = wish * speed;
+            let accel = if self.on_ground { 12.0 } else { 1.5 };
+            self.vel.x += (target.x - self.vel.x) * (1.0 - (-dt * accel).exp());
+            self.vel.z += (target.z - self.vel.z) * (1.0 - (-dt * accel).exp());
+            self.vel.y -= 9.81 * dt;
+            if self.on_ground && inp.jump {
+                self.vel.y = 4.6;
+            }
+        }
+        let _ = depth;
+        self.pos += self.vel * dt;
+
+        // kolize s terénem + omezení na příliš strmý svah
+        let g = terrain.height_at(self.pos.x, self.pos.z);
+        if self.pos.y <= g {
+            self.pos.y = g;
+            if self.vel.y < 0.0 {
+                self.vel.y = 0.0;
+            }
+            self.on_ground = true;
+        } else {
+            self.on_ground = self.pos.y - g < 0.05;
+        }
+        // hranice světa
+        let lim = terrain.size * 0.48;
+        self.pos.x = self.pos.x.clamp(-lim, lim);
+        self.pos.z = self.pos.z.clamp(-lim, lim);
+    }
+}
