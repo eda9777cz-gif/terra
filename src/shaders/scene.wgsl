@@ -223,7 +223,10 @@ fn thd(xz: vec2f, w: f32) -> f32 {
   let t2 = terr(xz);
   var h = t2.x;
   if (w > 0.0) {
-    h += w * microH(xz) * (1.0 - smoothstep(0.2, 0.5, t2.y));
+    // čeřiny jen na holém pohyblivém písku: ne na skále ani pod porostem (kořeny písek zpevní)
+    let cov = textureSampleLevel(groundTex, skySamp, xz / g.world.x + 0.5, 0.0);
+    let bare = (1.0 - smoothstep(0.2, 0.5, t2.y)) * (1.0 - smoothstep(0.15, 0.5, max(cov.r, cov.b)) * step(0.1, t2.x));
+    h += w * microH(xz) * bare;
     h += sandDeform(xz).x;
   }
   return h;
@@ -1225,7 +1228,8 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   n = normalize(n + vec3f(rip.x, 0.0, rip.y) * (0.6 * (1.0 - rock) + 0.25 * rock) * (1.0 - wN));
   if (wN > 0.0) {
     let em = 0.006;
-    let sm = 1.0 - smoothstep(0.2, 0.5, rock);
+    let gcm = textureSampleLevel(groundTex, skySamp, p.xz / g.world.x + 0.5, 0.0);
+    let sm = (1.0 - smoothstep(0.2, 0.5, rock)) * (1.0 - smoothstep(0.15, 0.5, max(gcm.r, gcm.b)) * step(0.1, p.y));
     let mx = (microH(p.xz + vec2f(em, 0.0)) - microH(p.xz - vec2f(em, 0.0))) / (2.0 * em);
     let mz = (microH(p.xz + vec2f(0.0, em)) - microH(p.xz - vec2f(0.0, em))) / (2.0 * em);
     n = normalize(n + vec3f(-mx, 0.0, -mz) * wN * sm);
@@ -1287,7 +1291,13 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   // kanál r pod hladinou nese mořské trávy – trávník jen na souši
   let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope) * smoothstep(0.05, 0.3, p.y - waterLevel);
   // trávy atolů (Lepturus, Sporobolus) jsou šedozelené, místy suché
-  let grass = mix(vec3f(0.07, 0.12, 0.035), vec3f(0.17, 0.19, 0.08), fbm2(p.xz * 0.5, 2)) * (0.8 + 0.35 * noise2(p.xz * 40.0));
+  // podrost trávníku: hustá spleť stébel (jemné protažené proužky v různých směrech) a suchá stébla
+  let wq = p.xz + vec2f(noise2(p.xz * 3.0), noise2(p.xz * 3.0 + 9.0)) * 0.6;
+  let st1 = noise2(vec2f(wq.x * 70.0 + wq.y * 20.0, wq.y * 9.0));
+  let st2 = noise2(vec2f(wq.y * 64.0 - wq.x * 23.0, wq.x * 8.0) + 7.0);
+  let thatch = 0.88 + 0.22 * (st1 * 0.5 + st2 * 0.5) + 0.08 * (noise2(p.xz * 14.0) - 0.5);
+  let dryb = smoothstep(0.7, 0.9, noise2(p.xz * 6.0 + 3.0));
+  let grass = mix(mix(vec3f(0.07, 0.12, 0.035), vec3f(0.15, 0.18, 0.07), fbm2(p.xz * 0.5, 2)), vec3f(0.24, 0.21, 0.11), dryb * 0.5) * thatch;
   // plazivky (Ipomoea, Vigna) – trsy listů na písku
   let nC = fbm2(p.xz * 1.1 + 7.0, 3) + fine;
   let creepAmt = smoothstep(1.0 - gc.g - 0.05, 1.0 - gc.g + 0.05, nC * 1.15 - 0.05);

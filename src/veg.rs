@@ -160,11 +160,11 @@ impl VegRenderer {
         }
         // trs trávy (sdílený prototyp pro všechna stébla kolem kamery)
         // blízký trs: 13 stébel, 3 segmenty; vzdálený: 6 širších stébel, 2 segmenty (stejná plocha listů)
-        let tuft = shape::grass_tuft(13, 77, 0.011, 3);
+        let tuft = shape::grass_tuft(18, 77, 0.011, 3);
         let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&tuft.verts);
         idx.extend_from_slice(&tuft.idx);
-        let tuft_far = shape::grass_tuft(6, 78, 0.024, 2);
+        let tuft_far = shape::grass_tuft(7, 78, 0.026, 2);
         let grass_far_part = Part { index_start: idx.len() as u32, index_count: tuft_far.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&tuft_far.verts);
         idx.extend_from_slice(&tuft_far.idx);

@@ -79,6 +79,13 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let bend = 0.00004 * wspd * wspd * hy * hy * gust * windk;
   wp += wdir * bend - vec3f(0.0, bend * bend / max(hy, 0.5) * 0.5, 0.0);
   let mat = v.packed & 255u;
+  // průchod keřem: listy a větvičky v dosahu hráče se rozkývají
+  let dPl = length(vec2f(wp.x, wp.z) - vu.cam.xz);
+  let nearP = (1.0 - smoothstep(0.4, 1.3, dPl)) * step(abs(wp.y - (vu.cam.y - 0.8)), 1.4) * windk;
+  if (nearP > 0.0 && e.w < 0.5) {
+    let away = normalize(vec3f(wp.x - vu.cam.x, 0.0, wp.z - vu.cam.z) + vec3f(1e-4, 0.0, 0.0));
+    wp += away * nearP * 0.12 + vec3f(sin(tt * 9.0 + wp.x * 7.0), 0.0, cos(tt * 8.0 + wp.z * 7.0)) * nearP * 0.02;
+  }
   if (mat == 1u || mat == 2u) {
     let tl = f32(v.packed >> 24u) / 255.0;
     let hsh = fract(sin(dot(v.pos, vec3f(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -368,6 +375,15 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let wave = sin(dot(p2, wdir.xz) * 0.35 - g.world.z * (0.8 + 0.12 * wspd) + h1 * 0.8);
   let bend = (0.012 * wspd + 0.02) * hgt * tl * tl * (0.6 + 0.4 * wave) * 4.0;
   wp += wdir * bend - vec3f(0.0, bend * bend / max(hgt, 0.05) * 0.4, 0.0);
+  // hráč: stébla v okruhu ~0,7 m kolem nohou se rozhrnou do stran a polehnou
+  let toP = p2 - vu.cam.xz;
+  let dP = length(toP);
+  let feetY = vu.cam.y - 1.6;
+  if (dP < 0.75 && abs(ground - feetY) < 1.0) {
+    let k = (1.0 - dP / 0.75) * tl;
+    let away = select(vec2f(1.0, 0.0), toP / max(dP, 1e-3), dP > 1e-3);
+    wp += vec3f(away.x, 0.0, away.y) * k * hgt * 0.9 - vec3f(0.0, k * hgt * 0.6, 0.0);
+  }
   o.clip = vu.vp * vec4f(wp, 1.0);
   o.wp = wp;
   o.mat = 1u;

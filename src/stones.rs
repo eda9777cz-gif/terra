@@ -30,6 +30,8 @@ pub struct Stones {
     pub held: Option<usize>,
     /// nabíjení hodu 0..1 (drží se levé tlačítko)
     pub charge: Option<f32>,
+    /// poloha očí v předchozím kroku (rychlost nohy pro nakopnutí kamenů)
+    last_eye: Option<Vec3>,
     /// poslední hod: počet žabek (pro titulek)
     pub last_skips: u32,
 }
@@ -60,7 +62,7 @@ impl Stones {
                 in_water: false,
             });
         }
-        Stones { list, held: None, charge: None, last_skips: 0 }
+        Stones { list, held: None, charge: None, last_eye: None, last_skips: 0 }
     }
 
     /// Zvedne nejbližší kámen, na který hráč míří (do 3 m).
@@ -107,6 +109,29 @@ impl Stones {
     /// Krok fyziky; vrací dopady do terénu (bod dotyku, poloměr kamene, energie J) pro deformaci písku.
     pub fn step(&mut self, dt: f32, terrain: &Terrain, eye: Vec3, fwd: Vec3, t: f32) -> Vec<(Vec3, f32, f32)> {
         let mut impacts = Vec::new();
+        // nakopnutí kamenů při chůzi: rychlost nohy ~ rychlost hráče (z posunu očí mezi kroky)
+        let feet = eye - Vec3::Y * 1.6;
+        let pv = match self.last_eye {
+            Some(le) => (eye - le) / dt.max(1e-4),
+            None => Vec3::ZERO,
+        };
+        self.last_eye = Some(eye);
+        let hv = Vec3::new(pv.x, 0.0, pv.z);
+        if hv.length() > 0.6 && hv.length() < 12.0 {
+            for (i, s) in self.list.iter_mut().enumerate() {
+                if Some(i) == self.held {
+                    continue;
+                }
+                let d = Vec3::new(s.pos.x - feet.x, 0.0, s.pos.z - feet.z);
+                if d.length() < s.radius + 0.12 && (s.pos.y - feet.y).abs() < 0.4 && d.dot(hv) > 0.0 {
+                    // malý kámen odletí, velký se jen posune (hmotnost ~ r³)
+                    let k = (0.05 / s.radius.max(0.02)).min(1.5);
+                    s.vel += hv * k * 0.8 + Vec3::Y * 0.6 * k;
+                    s.ang = Vec3::Y.cross(hv) / s.radius.max(0.02) * 0.5;
+                    s.sleeping = false;
+                }
+            }
+        }
         if let Some(c) = &mut self.charge {
             *c = (*c + dt / 1.2).min(1.0);
         }

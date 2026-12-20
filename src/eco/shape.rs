@@ -874,7 +874,7 @@ pub fn grass_tuft(blades: u32, seed: u64, width: f32, segs: u32) -> PlantMesh {
     let mut m = PlantMesh { height: 1.0, radius: 0.15, ..Default::default() };
     for _ in 0..blades {
         let a = rng.f() * std::f32::consts::TAU;
-        let r = 0.08 * rng.f().sqrt();
+        let r = 0.11 * rng.f().sqrt();
         let base = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
         let lean = 0.15 + 0.45 * rng.f();
         let dir = (Vec3::Y + Vec3::new(a.cos(), 0.0, a.sin()) * lean).normalize();
