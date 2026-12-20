@@ -58,6 +58,7 @@ pub struct World {
     pub birds: crate::fauna::Birds,
     /// kmeny stromů a keře pro kolize hráče
     pub obstacles: crate::obstacles::Obstacles,
+    pub surf: crate::surf::Surf,
     pub sky: Sky,
     pub weather: Weather,
     pub weather_target: u32,
@@ -95,7 +96,7 @@ impl World {
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
         let birds = crate::fauna::Birds::new(&terrain);
-        World { terrain, palms, vegetation, flora, stones, sand: crate::sand::Sand::new(), fauna: crate::fauna::Fauna::new(), birds, obstacles, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, vegetation, flora, stones, surf: crate::surf::Surf::new(), sand: crate::sand::Sand::new(), fauna: crate::fauna::Fauna::new(), birds, obstacles, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.

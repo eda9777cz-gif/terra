@@ -102,8 +102,8 @@ impl Sand {
             return; // na skále se nic neotiskne
         }
         let moist = Self::moisture(terrain, at.x, at.z, rain_wetness);
-        if terrain.height_at(at.x, at.z) < -0.05 {
-            return; // pod vodou: otisk hned rozmyje proudění (zatím bez simulace dna)
+        if terrain.height_at(at.x, at.z) < -0.4 {
+            return; // hlouběji pod vodou se neotiskne (rozmývání v mělčině řeší simulace příboje)
         }
         // hloubka: suchý sypký písek ~2,5 cm, vlhký zhutnělý ~0,8 cm (při plném zatížení)
         let depth = (0.025 * (1.0 - moist) + 0.008 * moist) * load.min(3.0);
@@ -295,7 +295,7 @@ impl Sand {
             let y = terrain.height_at((cx as f32 + 0.5) * CELL, (cz as f32 + 0.5) * CELL);
             // zóna příboje (swash): vlny dobíhají do výšky ~`swash` nad hladinu
             if y < swash {
-                let k = (-dt * 0.08 * (1.0 + 3.0 * (swash - y).max(0.0))).exp();
+                let k = (-dt * 0.012 * (1.0 + 3.0 * (swash - y).max(0.0))).exp(); // hlavní rozmývání dělá simulace příboje (surf.rs)
                 self.h[i] *= k;
                 self.dirty_rows[wrap(cz)] = true;
                 self.dirty = true;
@@ -307,6 +307,32 @@ impl Sand {
             }
         }
         self.active = keep;
+    }
+
+    /// buňka uvnitř okna (s okrajem)
+    pub fn in_window(&self, cx: i64, cz: i64) -> bool {
+        let half = (N / 2) as i64 - 2;
+        (cx - self.center.0).abs() < half && (cz - self.center.1).abs() < half
+    }
+    pub fn get(&self, cx: i64, cz: i64) -> f32 {
+        if !self.in_window(cx, cz) {
+            return 0.0;
+        }
+        self.h[Self::idx(cx, cz)]
+    }
+    /// přičte změnu výšky dna (eroze/usazení prouděním), omezeno na ±12 cm
+    pub fn add(&mut self, cx: i64, cz: i64, dz: f32) {
+        if !self.in_window(cx, cz) {
+            return;
+        }
+        let i = Self::idx(cx, cz);
+        let old = self.h[i];
+        self.h[i] = (old + dz).clamp(-0.12, 0.12);
+        if old.abs() <= 1e-4 {
+            self.active.push((cx, cz));
+        }
+        self.dirty_rows[wrap(cz)] = true;
+        self.dirty = true;
     }
 
     /// Řádky k nahrání do GPU (a vynulování příznaku).

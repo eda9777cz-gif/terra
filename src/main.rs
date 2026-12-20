@@ -9,6 +9,7 @@ mod audio;
 mod obstacles;
 mod fauna;
 mod sand;
+mod surf;
 mod body;
 mod eco;
 mod veg;
@@ -147,6 +148,7 @@ fn headless(args: &Args) {
         Some(c) => (Vec3::new(c[0], c[1], c[2]), c[3], c[4]),
         None => {
             let (p, y) = spawn_point(&world);
+            log::info!("spawn {:.1},{:.1},{:.1} yaw {:.2}", p.x, p.y, p.z, y);
             (p + Vec3::Y * 1.7, y, -0.08)
         }
     };
@@ -189,6 +191,23 @@ fn headless(args: &Args) {
     }
     world.sand.recenter(pos);
     world.fauna.stamp_burrows(&mut world.sand, &world.terrain, pos);
+    // příboj: 12 s náběh simulace před snímkem
+    {
+        let w = &mut world;
+        for k in 0..720 {
+            w.surf.step(&w.terrain, &mut w.sand, pos, 88.0 + k as f32 / 60.0, 1.0 / 60.0, w.weather.wave_amp, w.weather.wetness);
+        }
+        log::info!("prilboj: aktivni {}", w.surf.active);
+        if std::env::var("TERRA_SURF_DEBUG").is_ok() {
+            let m = surf::M as u32;
+            let mut img = image::RgbaImage::new(m, m);
+            for (i, c) in w.surf.gpu.iter().enumerate() {
+                let px = [(c[0] * 400.0).min(255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, 255];
+                img.put_pixel(i as u32 % m, i as u32 / m, image::Rgba(px));
+            }
+            img.save("/tmp/surf_debug.png").ok();
+        }
+    }
     let rows = world.sand.take_dirty_rows();
     r.upload_sand(&world.sand, &rows);
     let near: Vec<_> = world.fauna.crabs.iter().filter(|c| c.state != fauna::CrabState::InBurrow).map(|c| ((c.pos - pos).length(), c.pos)).collect();
@@ -230,6 +249,13 @@ fn headless(args: &Args) {
         crabs.append(&world.birds.mesh(pos, world.sky.sun_dir.y < -0.05));
         if !crabs.idx.is_empty() {
             body.get_or_insert_with(Default::default).append(&crabs);
+        }
+        {
+            let w = &mut world;
+            w.surf.step(&w.terrain, &mut w.sand, pos, 100.0 + i as f32 / 30.0, 1.0 / 30.0, w.weather.wave_amp, w.weather.wetness);
+            r.upload_surf(&w.surf);
+            let rows = w.sand.take_dirty_rows();
+            r.upload_sand(&w.sand, &rows);
         }
         r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0, body.as_ref());
     }
@@ -419,6 +445,10 @@ impl App {
                 self.world.sand.crater(&self.world.terrain, p, r, e, self.world.weather.wetness);
             }
             self.world.sand.step(&self.world.terrain, step, 0.35);
+            {
+                let w = &mut self.world;
+                w.surf.step(&w.terrain, &mut w.sand, self.player.pos, self.time_s, step, w.weather.wave_amp, w.weather.wetness);
+            }
             let ps = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length();
             let sun_y = self.world.sky.sun_dir.y;
             self.world.fauna.step(step, &self.world.terrain, self.player.pos, ps, sun_y);
@@ -465,6 +495,7 @@ impl App {
         let body = if body.idx.is_empty() { None } else { Some(body) };
         let rows = self.world.sand.take_dirty_rows();
         g.renderer.upload_sand(&self.world.sand, &rows);
+        g.renderer.upload_surf(&self.world.surf);
         g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt, body.as_ref());
         g.renderer.queue.present(frame);
         self.fps_t += dt;

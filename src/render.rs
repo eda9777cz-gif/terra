@@ -94,6 +94,9 @@ pub struct Renderer {
     sand_tex: wgpu::Texture,
     sand_view: wgpu::TextureView,
     sand_u: wgpu::Buffer,
+    surf_tex: wgpu::Texture,
+    surf_view: wgpu::TextureView,
+    surf_u: wgpu::Buffer,
 }
 
 /// Měření času GPU přes timestamp queries (začátek prvního a konec posledního průchodu).
@@ -339,6 +342,8 @@ impl Renderer {
                 unif(3),
                 unif(4),
                 tex(5, false),
+                tex(6, false),
+                unif(7),
             ],
         });
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -532,6 +537,20 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         let sand_view = sand_tex.create_view(&Default::default());
+        // simulace příboje (src/surf.rs): RGBA32F M×M (hloubka, pěna, mokrost, sediment)
+        let surf_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("prilboj"),
+            size: wgpu::Extent3d { width: crate::surf::M as u32, height: crate::surf::M as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let surf_view = surf_tex.create_view(&Default::default());
+        let surf_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("prilboj u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sand_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pisek u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
@@ -556,6 +575,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: veg.shadow_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: sand_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&sand_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&surf_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: surf_u.as_entire_binding() },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
@@ -621,6 +642,9 @@ impl Renderer {
             sand_tex,
             sand_view,
             sand_u,
+            surf_tex,
+            surf_view,
+            surf_u,
         }
     }
 
@@ -669,6 +693,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: self.veg.shadow_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: self.sand_u.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sand_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.surf_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: self.surf_u.as_entire_binding() },
             ],
         });
         let hdr = mk("hdr");
@@ -779,6 +805,20 @@ impl Renderer {
 
     /// Vykreslí jeden snímek do `out` (swapchain nebo offscreen textura).
     /// Nahraje změněné řádky deformace písku a polohu okna.
+    pub fn upload_surf(&self, surf: &crate::surf::Surf) {
+        use crate::surf::M;
+        self.queue.write_buffer(&self.surf_u, 0, bytemuck::bytes_of(&surf.uniform()));
+        if !surf.active {
+            return;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.surf_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&surf.gpu),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(M as u32 * 16), rows_per_image: Some(M as u32) },
+            wgpu::Extent3d { width: M as u32, height: M as u32, depth_or_array_layers: 1 },
+        );
+    }
+
     pub fn upload_sand(&self, sand: &crate::sand::Sand, rows: &[usize]) {
         use crate::sand::N;
         self.queue.write_buffer(&self.sand_u, 0, bytemuck::bytes_of(&sand.uniform()));

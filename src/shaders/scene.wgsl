@@ -39,6 +39,31 @@ struct SandU {
 @group(1) @binding(4) var<uniform> sandU: SandU;
 @group(1) @binding(5) var sandTex: texture_2d<f32>;
 
+// simulace příboje u hráče (surf.rs): r = hloubka vody (m), g = pěna, b = mokrost písku, a = sediment
+struct SurfU {
+  window: vec4f, // xy = buňka středu okna, z = velikost buňky (m), w = M (0 = neaktivní)
+};
+@group(1) @binding(6) var surfTex: texture_2d<f32>;
+@group(1) @binding(7) var<uniform> surfU: SurfU;
+
+fn surfLoad(c: vec2i) -> vec4f {
+  let n = i32(surfU.window.w);
+  return textureLoad(surfTex, vec2i(((c.x % n) + n) % n, ((c.y % n) + n) % n), 0);
+}
+// x..w jako v textuře + váha okna v .. (vrací vec4 a váhu zvlášť přes surfW)
+fn surfW(p: vec2f) -> f32 {
+  if (surfU.window.w < 1.0) { return 0.0; }
+  let d = abs(p / surfU.window.z - surfU.window.xy - 0.5);
+  let half = surfU.window.w * 0.5;
+  return 1.0 - smoothstep(half - 16.0, half - 7.0, max(d.x, d.y));
+}
+fn surfAt(p: vec2f) -> vec4f {
+  let g2 = p / surfU.window.z - 0.5;
+  let c = vec2i(floor(g2));
+  let f = g2 - floor(g2);
+  return mix(mix(surfLoad(c), surfLoad(c + vec2i(1, 0)), f.x), mix(surfLoad(c + vec2i(0, 1)), surfLoad(c + vec2i(1, 1)), f.x), f.y);
+}
+
 fn sandAt(c: vec2i) -> f32 {
   let n = i32(sandU.window.w);
   return textureLoad(sandTex, vec2i(((c.x % n) + n) % n, ((c.y % n) + n) % n), 0).r;
@@ -1000,7 +1025,18 @@ fn waterH(xz: vec2f) -> vec4f {
   let env = exp(-max(depth, 0.0) * 0.45) * exp(-max(-depth, 0.0) * 2.4);
   let swash = (0.12 + g.weather.z * 0.7) * env * s * s;
   let crest = exp(-max(depth, 0.0) * 1.3) * exp(-max(-depth, 0.0) * 2.4) * smoothstep(0.7, 1.0, s) * smoothstep(-0.5, 0.8, depth);
-  return vec4f(w.x + swash, w.y, w.z, crest);
+  var hgt = w.x + swash;
+  // u hráče simulovaná mělká voda: v pásmu příboje nahradí analytický náběh vln
+  let sw = surfW(xz);
+  if (sw > 0.0) {
+    let sm = surfAt(xz);
+    let ground = -depth + sandH(xz);
+    // tenká vrstva (< 2,5 cm) se kreslí jako film na písku (shadeTerrain), ne jako hladina
+    let simH = select(ground - 0.05, ground + sm.x + w.x * 0.15, sm.x > 0.025);
+    let inBand = sw * (1.0 - smoothstep(0.75, 0.95, depth));
+    hgt = mix(hgt, simH, inBand);
+  }
+  return vec4f(hgt, w.y, w.z, crest);
 }
 
 fn traceWater(ro: vec3f, rd: vec3f) -> f32 {
@@ -1327,7 +1363,15 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let tr = terr(p.xz);
   let rock = tr.y;
   var n = tnormal(p.xz);
-  let wet = max(smoothstep(0.9, 0.15, p.y - waterLevel), g.misc.y);
+  var wet = max(smoothstep(0.9, 0.15, p.y - waterLevel), g.misc.y);
+  // u hráče: skutečně zmáčený písek ze simulace příboje (osychá postupně), jinak odhad podle výšky
+  let swT = surfW(p.xz) * (1.0 - smoothstep(0.75, 0.95, -th(p.xz)));
+  var simT = vec4f(0.0);
+  if (swT > 0.0) {
+    simT = surfAt(p.xz);
+    let simWet = max(max(simT.z, smoothstep(0.0, 0.002, simT.x)), g.misc.y);
+    wet = mix(wet, select(simWet, 1.0, p.y < waterLevel - 0.05), swT);
+  }
   // jemný detail: vlnky v písku, zrnitost kamene
   let e = 0.08;
   let rip = vec2f(noise2(p.xz * vec2f(1.6, 0.7) + 2.0) - noise2(p.xz * vec2f(1.6, 0.7) + vec2f(2.0 + e, 2.0)),
@@ -1488,6 +1532,39 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
   // odlesky krystalových plošek jednotlivých zrn (třpyt suchého písku na slunci)
   col += sunE * ndl * glint * pow(max(dot(gfn, h), 0.0), 800.0) * 0.5;
+  // tenká vrstva vody ze simulace (dobíhající vlna, stékající voda): zrcadlový film, zákal, pěna
+  if (swT > 0.0 && simT.x > 0.0004 && !under) {
+    let film = smoothstep(0.0004, 0.006, simT.x) * swT;
+    let e2 = 0.05;
+    let gx = (simSurfH(p.xz + vec2f(e2, 0.0)) - simSurfH(p.xz - vec2f(e2, 0.0))) / (2.0 * e2);
+    let gz = (simSurfH(p.xz + vec2f(0.0, e2)) - simSurfH(p.xz - vec2f(0.0, e2))) / (2.0 * e2);
+    let tt = g.world.z;
+    let rip = vec2f(noise2(p.xz * 9.0 + vec2f(tt * 1.3, 0.0)), noise2(p.xz * 9.0 + vec2f(0.0, tt * 1.1) + 7.0)) - 0.5;
+    let nf = normalize(vec3f(-gx + rip.x * 0.06, 1.0, -gz + rip.y * 0.06));
+    let cosv = clamp(dot(-rd, nf), 0.0, 1.0);
+    let Ff = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
+    let rr2 = reflect(rd, nf);
+    var refl = sky(rr2, false) * (1.0 - 0.6 * g.sky_amb.w);
+    // odlesk slunce na hladině filmu (GGX, drsnost 0,06)
+    let hf = normalize(L - rd);
+    let nhf = max(dot(nf, hf), 0.0);
+    let a2f = 0.06 * 0.06 * 0.06 * 0.06;
+    let ddf = nhf * nhf * (a2f - 1.0) + 1.0;
+    refl += sunE * max(dot(nf, L), 0.0) * a2f / (PI * ddf * ddf) / max(4.0 * cosv * max(dot(nf, L), 0.05), 0.05);
+    // zákal: zvířený písek
+    let turb = clamp(simT.w * 1.5, 0.0, 1.0);
+    let sedCol = vec3f(0.42, 0.36, 0.26) / PI * (sunE * max(L.y, 0.0) * 0.6 + g.sky_amb.rgb);
+    var under2 = mix(col * 0.92, sedCol, turb * smoothstep(0.003, 0.04, simT.x) * 0.8);
+    var fc = mix(under2, refl, Ff);
+    // pěna na filmu: bubliny unášené proudem, rozpadající se na krajku
+    let bub = fbm2(p.xz * 3.5 + vec2f(tt * 0.12, -tt * 0.08), 4);
+    let fine = noise2(p.xz * 22.0 + tt * 0.3);
+    let lace = smoothstep(0.62 - simT.y * 0.5, 0.75 - simT.y * 0.4, bub * 0.75 + fine * 0.35);
+    let foamA = clamp(simT.y * 2.2, 0.0, 1.0) * mix(lace, 1.0, smoothstep(0.5, 0.9, simT.y));
+    let foamE = sunE * max(L.y, 0.0) + g.sky_amb.rgb;
+    fc = mix(fc, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamA * 0.92);
+    col = mix(col, fc, film);
+  }
   return col;
 }
 
@@ -1549,9 +1626,22 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
   return sk * cl.a + cl.rgb;
 }
 
+fn simSurfH(xz: vec2f) -> f32 {
+  return th(xz) + sandH(xz) + surfAt(xz).x;
+}
 fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let w = waterH(p.xz);
   var n = normalize(vec3f(-w.y, 1.0, -w.z));
+  // v simulovaném pásmu příboje normála ze skutečné simulované hladiny (čela vln, proudění kolem kamenů)
+  let swv = surfW(p.xz) * (1.0 - smoothstep(0.75, 0.95, -th(p.xz)));
+  var simS = vec4f(0.0);
+  if (swv > 0.0) {
+    simS = surfAt(p.xz);
+    let e = 0.06;
+    let gx = (simSurfH(p.xz + vec2f(e, 0.0)) - simSurfH(p.xz - vec2f(e, 0.0))) / (2.0 * e);
+    let gz = (simSurfH(p.xz + vec2f(0.0, e)) - simSurfH(p.xz - vec2f(0.0, e))) / (2.0 * e);
+    n = normalize(mix(n, normalize(vec3f(-gx, 1.0, -gz) + vec3f(-w.y, 0.0, -w.z) * 0.15), swv));
+  }
   let nWave = n;
   let tt = g.world.z;
   let fade = exp(-dist * 0.012);
@@ -1588,8 +1678,15 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let trans = exp(-ext * path);
   let L = g.sun_dir.xyz;
   let inLight = (g.sun_e.rgb * 0.08 + g.moon_e.rgb * 0.08 + g.sky_amb.rgb / PI) * exp(-ext * 1.5);
-  let inscat = inLight * (W_SCA / ext) * (1.0 - trans);
-  let refr = floorc * trans + inscat;
+  var inscat = inLight * (W_SCA / ext) * (1.0 - trans);
+  var refr = floorc * trans + inscat;
+  // zvířený písek v příboji: voda zakalená, pískově hnědá (rozptyl na zrnech)
+  if (swv > 0.0) {
+    let turb = clamp(simS.w * 1.5 + simS.y * 0.3, 0.0, 1.0) * swv;
+    let sedT = exp(-path * 25.0 * turb);
+    let sedCol = vec3f(0.42, 0.36, 0.26) / PI * (g.sun_e.rgb * max(L.y, 0.0) * 0.6 + g.sky_amb.rgb);
+    refr = mix(sedCol, refr, sedT);
+  }
   var col = mix(refr, refl, F);
 
   // pěna: čelo dobíhající vlny (swash) jako čára rovnoběžná se břehem, za ní řídnoucí krajka
@@ -1604,7 +1701,14 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let behind = smoothstep(swash * 0.4, 0.0, thin) * lace * 0.8;
   // bílé hřebeny jen tam, kde se vlna opravdu láme (vysoká strmost)
   let crest = smoothstep(0.55, 0.9, w.w) * smoothstep(0.5, 0.7, bub + fine * 0.2);
-  let foamAmt = clamp(front * (0.6 + 0.4 * lace) + behind + crest * 0.8, 0.0, 1.0) * 0.92;
+  var foamAmt = clamp(front * (0.6 + 0.4 * lace) + behind + crest * 0.8, 0.0, 1.0) * 0.92;
+  if (swv > 0.0) {
+    // simulovaná pěna: hustá na čele vlny, za ní se trhá na krajku a pruhy unášené proudem
+    let fs = simS.y;
+    let lace2 = smoothstep(0.62 - fs * 0.5, 0.75 - fs * 0.4, bub * 0.75 + fine * 0.35);
+    let simFoam = clamp(fs * 2.2, 0.0, 1.0) * mix(lace2, 1.0, smoothstep(0.5, 0.9, fs));
+    foamAmt = mix(foamAmt, max(simFoam, crest * 0.8 * smoothstep(0.6, 0.9, -th(p.xz))), swv);
+  }
   let sh = cloudShadow(p);
   let foamE = g.sun_e.rgb * max(L.y, 0.0) * sh + g.sky_amb.rgb + g.moon_e.rgb * max(g.moon_dir.y, 0.0);
   col = mix(col, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamAmt);
