@@ -32,10 +32,24 @@ pub struct VegU {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ShadowU {
-    pub vp: [[f32; 4]; 4],
-    /// x = velikost texelu (m), y = bias hloubky, z = 1 zapnuto, w = rezerva
-    pub params: [f32; 4],
+    /// kaskáda 0: celý ostrov (přepočet při pohybu slunce)
+    pub vp0: [[f32; 4]; 4],
+    /// kaskáda 1: okolí kamery ±NEAR_HALF m (ostré stíny listí zblízka)
+    pub vp1: [[f32; 4]; 4],
+    /// x = texel kaskády 0 (m), y = bias 0, z = 1 zapnuto, w = palmy jako geometrie
+    pub p0: [f32; 4],
+    /// x = texel kaskády 1 (m), y = bias 1, z = 1 zapnuto, w = rezerva
+    pub p1: [f32; 4],
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PassU {
+    vp: [[f32; 4]; 4],
+}
+
+/// polovina strany blízké kaskády stínů (m)
+const NEAR_HALF: f32 = 36.0;
 
 struct Part {
     index_start: u32,
@@ -60,8 +74,14 @@ pub struct VegRenderer {
     vis_buf: wgpu::Buffer,
     pub veg_u: wgpu::Buffer,
     pub shadow_u: wgpu::Buffer,
+    /// pohled pro čtení (pole 2 vrstev: ostrov, okolí kamery)
     pub shadow_view: wgpu::TextureView,
+    shadow_layers: [wgpu::TextureView; 2],
     _shadow_tex: wgpu::Texture,
+    pass_u: [wgpu::Buffer; 2],
+    near_center: Vec3,
+    near_sun: Vec3,
+    cur: ShadowU,
     pub shadow_sampler: wgpu::Sampler,
     pipe: wgpu::RenderPipeline,
     grass_pipe: wgpu::RenderPipeline,
@@ -70,7 +90,7 @@ pub struct VegRenderer {
     pub grass: bool,
     shadow_pipe: wgpu::RenderPipeline,
     g2: wgpu::BindGroup,
-    shadow_bg: wgpu::BindGroup,
+    shadow_bg: [wgpu::BindGroup; 2],
     last_sun: Vec3,
     pub enabled: bool,
     /// palmy se kreslí jako geometrie (scéna pak vypne SDF palmy v primárním pohledu a jejich stíny)
@@ -187,7 +207,7 @@ impl VegRenderer {
         let inst_buf = mk("veg instance", bytemuck::cast_slice(&idata), wgpu::BufferUsages::STORAGE);
         let vis_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("veg viditelne"),
-            size: ((insts.len().max(1) * 2) * 4) as u64,
+            size: ((insts.len().max(1) * 3) * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -195,7 +215,7 @@ impl VegRenderer {
         let shadow_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("stin u"), size: std::mem::size_of::<ShadowU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("stinova mapa vegetace"),
-            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 2 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -204,7 +224,16 @@ impl VegRenderer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let shadow_view = shadow_tex.create_view(&Default::default());
+        let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let shadow_layers = [0u32, 1].map(|l| {
+            shadow_tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: l,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        });
+        let pass_u = [0, 1].map(|_| device.create_buffer(&wgpu::BufferDescriptor { label: Some("stin pruchod"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("stin"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -318,14 +347,16 @@ impl VegRenderer {
                 wgpu::BindGroupEntry { binding: 2, resource: veg_u.as_entire_binding() },
             ],
         });
-        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("veg stin"),
-            layout: &ls,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: inst_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: vis_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: shadow_u.as_entire_binding() },
-            ],
+        let shadow_bg = [0usize, 1].map(|k| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("veg stin"),
+                layout: &ls,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: inst_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: vis_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: pass_u[k].as_entire_binding() },
+                ],
+            })
         });
         VegRenderer {
             vbuf,
@@ -337,7 +368,12 @@ impl VegRenderer {
             veg_u,
             shadow_u,
             shadow_view,
+            shadow_layers,
             _shadow_tex: shadow_tex,
+            pass_u,
+            near_center: Vec3::splat(1e9),
+            near_sun: Vec3::ZERO,
+            cur: ShadowU { vp0: Mat4::IDENTITY.to_cols_array_2d(), vp1: Mat4::IDENTITY.to_cols_array_2d(), p0: [1.0, 0.0, 0.0, 0.0], p1: [1.0, 0.0, 0.0, 0.0] },
             shadow_sampler,
             pipe,
             grass_pipe,
@@ -362,6 +398,20 @@ impl VegRenderer {
         let jy = 2.0 * jitter[1] / h as f32;
         let jm = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(jx, jy, 0.0, 1.0));
         jm * proj * view
+    }
+
+    /// Blízká kaskáda: ortografická kolem kamery, střed zarovnaný na texely (bez blikání při pohybu).
+    fn near_matrix(sun: Vec3, cam: Vec3) -> (Mat4, Vec3) {
+        let up = if sun.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
+        let fwd = -sun;
+        let right = fwd.cross(up).normalize();
+        let up2 = right.cross(fwd);
+        let texel = 2.0 * NEAR_HALF / SHADOW_SIZE as f32;
+        let snap = |v: f32| (v / texel).round() * texel;
+        let c = right * snap(cam.dot(right)) + up2 * snap(cam.dot(up2)) + fwd * cam.dot(fwd);
+        let view = Mat4::look_to_rh(c + sun * 300.0, fwd, up);
+        let proj = Mat4::orthographic_rh(-NEAR_HALF, NEAR_HALF, -NEAR_HALF, NEAR_HALF, 1.0, 700.0);
+        (proj * view, c)
     }
 
     fn shadow_matrix(sun: Vec3, world: f32) -> Mat4 {
@@ -396,11 +446,20 @@ impl VegRenderer {
         let np = self.parts.len();
         let mut lists: Vec<Vec<u32>> = vec![Vec::new(); np * 3];
         let mut shadow_lists: Vec<Vec<u32>> = vec![Vec::new(); np];
+        let mut near_lists: Vec<Vec<u32>> = vec![Vec::new(); np];
         let sun_up = sun.y > 0.02;
         let redo_shadow = self.enabled && sun_up && (sun - self.last_sun).length() > 0.0015;
+        let (nvp, ncenter) = Self::near_matrix(sun, cam);
+        let redo_near = self.enabled && sun_up && ((ncenter - self.near_center).length() > 0.75 || (sun - self.near_sun).length() > 0.0008);
         for (i, it) in self.insts.iter().enumerate() {
             if redo_shadow {
                 shadow_lists[it.proto].push(i as u32);
+            }
+            if redo_near {
+                let dxz = Vec3::new(it.center.x - cam.x, 0.0, it.center.z - cam.z).length();
+                if dxz < NEAR_HALF * 1.5 + it.radius {
+                    near_lists[it.proto].push(i as u32);
+                }
             }
             if !self.enabled {
                 continue;
@@ -416,8 +475,8 @@ impl VegRenderer {
             let lod = if d < LOD_DIST[0] { 0 } else if d < LOD_DIST[1] { 1 } else { 2 };
             lists[it.proto * 3 + lod].push(i as u32);
         }
-        // jeden buffer: nejdřív hlavní seznamy, za nimi stínové
-        let mut vis: Vec<u32> = Vec::with_capacity(self.insts.len() * 2);
+        // jeden buffer: hlavní seznamy, stínové (ostrov), stínové (okolí kamery)
+        let mut vis: Vec<u32> = Vec::with_capacity(self.insts.len() * 3);
         let mut ranges: Vec<(usize, usize, u32, u32)> = Vec::new(); // (proto, lod, start, count)
         for p in 0..np {
             for l in 0..3 {
@@ -428,27 +487,51 @@ impl VegRenderer {
                 }
             }
         }
-        let mut sranges: Vec<(usize, u32, u32)> = Vec::new();
-        for (p, li) in shadow_lists.iter().enumerate() {
-            if !li.is_empty() {
-                sranges.push((p, vis.len() as u32, li.len() as u32));
-                vis.extend_from_slice(li);
+        let mut sranges: [Vec<(usize, u32, u32)>; 2] = [Vec::new(), Vec::new()];
+        for (k, lists) in [&shadow_lists, &near_lists].into_iter().enumerate() {
+            for (p, li) in lists.iter().enumerate() {
+                if !li.is_empty() {
+                    sranges[k].push((p, vis.len() as u32, li.len() as u32));
+                    vis.extend_from_slice(li);
+                }
             }
         }
         if !vis.is_empty() {
             queue.write_buffer(&self.vis_buf, 0, bytemuck::cast_slice(&vis));
         }
         queue.write_buffer(&self.veg_u, 0, bytemuck::bytes_of(&VegU { vp: vp.to_cols_array_2d(), cam: [cam.x, cam.y, cam.z, 0.0] }));
-        // stínová mapa (jen když se slunce posunulo)
-        if redo_shadow {
-            let svp = Self::shadow_matrix(sun, world_size);
-            let texel = (world_size + 16.0) / SHADOW_SIZE as f32;
-            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: svp.to_cols_array_2d(), params: [texel, 0.00025, 1.0, if self.palms_geom && self.enabled { 1.0 } else { 0.0 }] }));
+        let palms = if self.palms_geom && self.enabled { 1.0 } else { 0.0 };
+        if !sun_up {
+            self.cur.p0 = [1.0, 0.0, 0.0, palms];
+            self.cur.p1 = [1.0, 0.0, 0.0, 0.0];
+            self.last_sun = Vec3::ZERO;
+            self.near_center = Vec3::splat(1e9);
+        }
+        self.cur.p0[3] = palms;
+        // kaskáda 0 (ostrov) – jen když se slunce posunulo; siluetní LOD se stejnou listovou plochou
+        // kaskáda 1 (okolí kamery) – při posunu kamery o > 0,75 m; střední LOD
+        for k in 0..2 {
+            let redo = if k == 0 { redo_shadow } else { redo_near };
+            if !redo {
+                continue;
+            }
+            let svp = if k == 0 { Self::shadow_matrix(sun, world_size) } else { nvp };
+            queue.write_buffer(&self.pass_u[k], 0, bytemuck::bytes_of(&PassU { vp: svp.to_cols_array_2d() }));
+            if k == 0 {
+                self.cur.vp0 = svp.to_cols_array_2d();
+                self.cur.p0 = [(world_size + 16.0) / SHADOW_SIZE as f32, 0.00025, 1.0, palms];
+                self.last_sun = sun;
+            } else {
+                self.cur.vp1 = svp.to_cols_array_2d();
+                self.cur.p1 = [2.0 * NEAR_HALF / SHADOW_SIZE as f32, 0.0002, 1.0, 0.0];
+                self.near_center = ncenter;
+                self.near_sun = sun;
+            }
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("veg stin"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
+                    view: &self.shadow_layers[k],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -457,19 +540,16 @@ impl VegRenderer {
                 multiview_mask: None,
             });
             rp.set_pipeline(&self.shadow_pipe);
-            rp.set_bind_group(0, &self.shadow_bg, &[]);
+            rp.set_bind_group(0, &self.shadow_bg[k], &[]);
             rp.set_vertex_buffer(0, self.vbuf.slice(..));
             rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for (p, start, count) in &sranges {
-                // stíny ze siluetní úrovně detailu (stejná listová plocha, texel 0,5 m)
-                let part = &self.parts[*p][2];
+            let lod = if k == 0 { 2 } else { 1 };
+            for (p, start, count) in &sranges[k] {
+                let part = &self.parts[*p][lod];
                 rp.draw_indexed(part.index_start..part.index_start + part.index_count, part.base_vertex, *start..*start + *count);
             }
-            self.last_sun = sun;
-        } else if !sun_up {
-            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: Mat4::IDENTITY.to_cols_array_2d(), params: [1.0, 0.0, 0.0, if self.palms_geom && self.enabled { 1.0 } else { 0.0 }] }));
-            self.last_sun = Vec3::ZERO;
         }
+        queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&self.cur));
         // hlavní průchod
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("veg"),

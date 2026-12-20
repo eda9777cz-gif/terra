@@ -1,11 +1,10 @@
-// Stínová mapa vegetace z pohledu slunce (jen hloubka).
-struct ShadowU {
+// Stínová mapa vegetace z pohledu slunce (jen hloubka), jedna kaskáda na průchod.
+struct PassU {
   vp: mat4x4f,
-  params: vec4f,
 };
 @group(0) @binding(0) var<storage, read> vinst: array<vec4f>;
 @group(0) @binding(1) var<storage, read> vis: array<u32>;
-@group(0) @binding(2) var<uniform> su: ShadowU;
+@group(0) @binding(2) var<uniform> pu: PassU;
 
 @vertex
 fn vs_shadow(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
@@ -19,5 +18,5 @@ fn vs_shadow(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @buil
     let hy = max(wp.y - c1.w, 0.0);
     wp += vec3f(e.x, 0.0, e.y) * hy * hy / e.z;
   }
-  return su.vp * vec4f(wp, 1.0);
+  return pu.vp * vec4f(wp, 1.0);
 }

@@ -18,28 +18,49 @@
 @group(0) @binding(11) var<storage, read> plantCells: array<u32>;
 // vegetace jako geometrie (src/veg.rs): barva a vzdálenost z rasterizace, stínová mapa ze slunce
 struct ShadowU {
-  vp: mat4x4f,
-  params: vec4f, // x = texel (m), y = bias, z = zapnuto
+  vp0: mat4x4f,  // kaskáda 0: celý ostrov
+  vp1: mat4x4f,  // kaskáda 1: okolí kamery (ostré stíny zblízka)
+  p0: vec4f,     // x = texel (m), y = bias, z = zapnuto, w = palmy jako geometrie
+  p1: vec4f,
 };
 @group(1) @binding(0) var vegTex: texture_2d<f32>;
-@group(1) @binding(1) var shadowTex: texture_depth_2d;
+@group(1) @binding(1) var shadowTex: texture_depth_2d_array;
 @group(1) @binding(2) var shadowSamp: sampler_comparison;
 @group(1) @binding(3) var<uniform> su: ShadowU;
 
-// stín od vegetace: PCF 3×3 ze stínové mapy; listí propouští část světla
-fn vegShadow(p: vec3f) -> f32 {
-  if (su.params.z < 0.5) { return 1.0; }
-  let c = su.vp * vec4f(p, 1.0);
+fn shadowPcf(c: vec4f, layer: i32, bias: f32) -> f32 {
   let uv = c.xy * vec2f(0.5, -0.5) + 0.5;
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || c.z > 1.0) { return 1.0; }
   let ts = 1.0 / f32(textureDimensions(shadowTex).x);
   var s = 0.0;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      s += textureSampleCompareLevel(shadowTex, shadowSamp, uv + vec2f(f32(x), f32(y)) * ts, c.z - su.params.y);
+      s += textureSampleCompareLevel(shadowTex, shadowSamp, uv + vec2f(f32(x), f32(y)) * ts, layer, c.z - bias);
     }
   }
-  return mix(0.14, 1.0, s / 9.0);
+  return s / 9.0;
+}
+
+// stín od vegetace: blízká kaskáda (texel ~3,5 cm), jinak ostrovní (0,5 m); listí propouští část světla
+fn vegShadow(p: vec3f) -> f32 {
+  if (su.p0.z < 0.5) { return 1.0; }
+  var lit = 1.0;
+  let c1 = su.vp1 * vec4f(p, 1.0);
+  let uv1 = c1.xy * vec2f(0.5, -0.5) + 0.5;
+  if (su.p1.z > 0.5 && all(uv1 > vec2f(0.02)) && all(uv1 < vec2f(0.98)) && c1.z < 1.0) {
+    lit = shadowPcf(c1, 1, su.p1.y);
+    // plynulý přechod ke vzdálené kaskádě u okraje
+    let edge = smoothstep(0.85, 0.98, max(abs(uv1.x - 0.5), abs(uv1.y - 0.5)) * 2.0);
+    if (edge > 0.0) {
+      let c0 = su.vp0 * vec4f(p, 1.0);
+      lit = mix(lit, shadowPcf(c0, 0, su.p0.y), edge);
+    }
+  } else {
+    let c0 = su.vp0 * vec4f(p, 1.0);
+    let uv0 = c0.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv0 < vec2f(0.0)) || any(uv0 > vec2f(1.0)) || c0.z > 1.0) { return 1.0; }
+    lit = shadowPcf(c0, 0, su.p0.y);
+  }
+  return mix(0.12, 1.0, lit);
 }
 
 const FAR: f32 = 60000.0;
@@ -177,7 +198,7 @@ fn terrainShadow(p: vec3f, L: vec3f) -> f32 {
     if (q.y > TERRAIN_TOP) { break; }
     let h = q.y - th(q.xz);
     if (h < 0.0) { return 0.0; }
-    res = min(res, 40.0 * h / t);
+    res = min(res, 110.0 * h / t); // polostín ~ úhlový průměr Slunce 0,53° (k ≈ 1/tan 0,27° ≈ 215, zmírněno kvůli vzorkování)
     t += max(h * 0.5, 0.1 + t * 0.05);
     if (t > 500.0) { break; }
   }
@@ -321,7 +342,7 @@ fn tracePalms(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec3f {
 // stín od palem: listy propouštějí část světla
 fn palmShadow(p: vec3f, L: vec3f) -> f32 {
   // palmy jako geometrie: stín dává stínová mapa vegetace
-  if (su.params.w > 0.5) { return 1.0; }
+  if (su.p0.w > 0.5) { return 1.0; }
   let h = tracePalms(p, L, 120.0, true);
   if (h.x < 0.0) { return 1.0; }
   if (h.y > 1.5 && h.y < 2.5) { return 0.22; }
@@ -916,9 +937,17 @@ fn clouds(ro: vec3f, rd: vec3f, jit: f32, tmax: f32) -> vec4f {
 fn cloudShadow(p: vec3f) -> f32 {
   let L = g.sun_dir.xyz;
   if (L.y < 0.05 || g.sky_amb.w < 0.01) { return 1.0; }
-  let q = p + L * ((CLOUD_BASE + 500.0 - p.y) / L.y);
-  let q2 = p + L * ((CLOUD_BASE + 1100.0 - p.y) / L.y);
-  return exp(-(cloudDens(q) + cloudDens(q2)) * 0.045 * 450.0);
+  // optická tloušťka podél paprsku ke slunci přes celou vrstvu (4 vzorky s jitterem, TAA vyhladí)
+  let t0 = (CLOUD_BASE - p.y) / L.y;
+  let t1 = (CLOUD_TOP - p.y) / L.y;
+  let dt = (t1 - t0) / 4.0;
+  let j = hash12(p.xz * 0.37 + g.world.w * 0.618);
+  var od = 0.0;
+  for (var k = 0; k < 4; k++) {
+    od += cloudDens(p + L * (t0 + (f32(k) + j) * dt)) * 0.045 * dt;
+  }
+  // část světla se do stínu dostane mnohonásobným rozptylem v mraku (měkčí, ne úplně černý stín)
+  return exp(-od) * 0.85 + 0.15 * exp(-od * 0.15);
 }
 
 // ---------------------------------------------------------------- stínování
@@ -1165,7 +1194,7 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   var tlim = tmax;
   if (tt > 0.0) { tlim = tt; }
   var tp = vec3f(-1.0, 0.0, 0.0);
-  if (su.params.w < 0.5) { tp = tracePalms(ro, rd, min(tlim, 900.0), false); }
+  if (su.p0.w < 0.5) { tp = tracePalms(ro, rd, min(tlim, 900.0), false); }
   var tnear = min(tlim, 900.0);
   if (tp.x > 0.0) { tnear = tp.x; }
   let tq = tracePlants(ro, rd, tnear, false);
