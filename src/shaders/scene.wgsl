@@ -1197,11 +1197,17 @@ fn cloudShadow(p: vec3f) -> f32 {
 
 // ---------------------------------------------------------------- stínování
 fn caustics(xz: vec2f) -> f32 {
+  // dvě vrstvy sítě ohnisek (lom světla na vlnkách): hrubší pomalá a jemná rychlejší
   let t = g.world.z;
-  let a = noise2(xz * 0.9 + vec2f(t * 0.35, t * 0.2));
-  let b = noise2(xz * 1.3 - vec2f(t * 0.25, -t * 0.3) + 5.0);
-  let c = 1.0 - abs(a - b) * 2.2;
-  return 0.65 + 1.4 * pow(clamp(c, 0.0, 1.0), 7.0);
+  var c = 0.0;
+  for (var k = 0; k < 2; k++) {
+    let sc = select(1.6, 3.4, k == 1);
+    let sp = select(0.35, 0.6, k == 1);
+    let a = noise2(xz * sc + vec2f(t * sp, t * sp * 0.6) + f32(k) * 7.0);
+    let b = noise2(xz * sc * 1.37 - vec2f(t * sp * 0.7, -t * sp * 0.8) + 5.0 + f32(k) * 3.0);
+    c += pow(clamp(1.0 - abs(a - b) * 2.4, 0.0, 1.0), 8.0) * select(0.6, 0.5, k == 1);
+  }
+  return 0.7 + 1.3 * c;
 }
 
 fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
@@ -1278,7 +1284,8 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   // jemný šum okrajů (pole má buňku 4 m): trsy a mezery mezi nimi na decimetrové škále
   let fine = noise2(p.xz * 6.0) * 0.14 + noise2(p.xz * 23.0) * 0.07 - 0.1;
   let nG = fbm2(p.xz * 0.45, 4) + fine;
-  let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope);
+  // kanál r pod hladinou nese mořské trávy – trávník jen na souši
+  let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope) * smoothstep(0.05, 0.3, p.y - waterLevel);
   // trávy atolů (Lepturus, Sporobolus) jsou šedozelené, místy suché
   let grass = mix(vec3f(0.07, 0.12, 0.035), vec3f(0.17, 0.19, 0.08), fbm2(p.xz * 0.5, 2)) * (0.8 + 0.35 * noise2(p.xz * 40.0));
   // plazivky (Ipomoea, Vigna) – trsy listů na písku
@@ -1307,10 +1314,10 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   if (under) {
     albedo *= vec3f(0.85, 0.95, 0.9);
     // louky mořských trav (Thalassia, Halodule, Syringodium) – kanál r pod hladinou
-    let nS = fbm2(p.xz * 0.3 + 11.0, 4) + noise2(p.xz * 5.0) * 0.12 - 0.06;
+    let nS = fbm2(p.xz * 0.12 + 11.0, 4) + noise2(p.xz * 1.5) * 0.08 - 0.04;
     let sgAmt = smoothstep(1.0 - gc.r - 0.2, 1.0 - gc.r + 0.2, nS * 1.15 - 0.05) * 0.75;
     // listy s nárůsty řas a rozsivek: tmavě olivové až hnědozelené, jemně pruhované
-    let blades = 0.75 + 0.35 * noise2(p.xz * vec2f(60.0, 14.0));
+    let blades = 0.92 + 0.12 * noise2(p.xz * vec2f(30.0, 8.0));
     let seagrass = mix(vec3f(0.09, 0.12, 0.06), vec3f(0.16, 0.16, 0.09), fbm2(p.xz * 1.3, 2)) * blades;
     albedo = mix(albedo, seagrass, sgAmt * smoothstep(-0.4, -1.3, p.y - waterLevel));
   }
@@ -1419,13 +1426,15 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
 fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let w = waterH(p.xz);
   var n = normalize(vec3f(-w.y, 1.0, -w.z));
+  let nWave = n;
   let tt = g.world.z;
   let fade = exp(-dist * 0.012);
   let m1 = vec2f(noise2(p.xz * 1.7 + vec2f(tt * 0.9, tt * 0.4)), noise2(p.xz * 1.7 + vec2f(-tt * 0.5, tt * 0.8) + 9.0)) - 0.5;
   let m2 = vec2f(noise2(p.xz * 5.3 + vec2f(tt * 1.4, 0.0)), noise2(p.xz * 5.3 + vec2f(0.0, tt * 1.3) + 4.0)) - 0.5;
   n = normalize(n + vec3f(m1.x + m2.x * 0.5, 0.0, m1.y + m2.y * 0.5) * (0.12 + g.weather.x * 0.012) * fade);
   if (dot(n, -rd) < 0.02) { n = normalize(n + (-rd) * 0.1); }
-  let cosi = clamp(dot(-rd, n), 0.0, 1.0);
+  // Fresnel z vlnové normály (jemný šumový detail by dělal tečkované mísení odrazu a dna)
+  let cosi = clamp(dot(-rd, normalize(mix(nWave, n, 0.25))), 0.0, 1.0);
   let F = 0.02 + 0.98 * pow(1.0 - cosi, 5.0);
   let refl = reflectColor(p + n * 0.03, reflect(rd, n));
 
@@ -1457,11 +1466,19 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let refr = floorc * trans + inscat;
   var col = mix(refr, refl, F);
 
-  // pěna: tenká voda u břehu + hřebeny příboje
+  // pěna: čelo dobíhající vlny (swash) jako čára rovnoběžná se břehem, za ní řídnoucí krajka
+  // bublin; hřebeny příboje podle strmosti vln (w.w)
   let thin = w.x - th(p.xz);
-  let bub = fbm2(p.xz * 2.2 + vec2f(tt * 0.15, -tt * 0.1), 4);
-  let lace = smoothstep(0.42, 0.6, bub + w.w * 0.35);
-  let foamAmt = clamp(smoothstep(0.35, 0.02, thin) * lace + w.w * lace * 0.9, 0.0, 1.0) * 0.92;
+  let along = dot(p.xz, vec2f(0.6, 0.8)) * 0.05;
+  let swash = 0.18 + 0.14 * sin(tt * 0.55 + along * 6.0 + noise2(p.xz * 0.05) * 4.0);
+  let front = smoothstep(0.06, 0.0, abs(thin - swash * 0.35)) * smoothstep(0.0, 0.02, thin);
+  let bub = fbm2(p.xz * 3.5 + vec2f(tt * 0.12, -tt * 0.08), 4);
+  let fine = noise2(p.xz * 22.0 + tt * 0.3);
+  let lace = smoothstep(0.45, 0.62, bub * 0.8 + fine * 0.3);
+  let behind = smoothstep(swash * 0.4, 0.0, thin) * lace * 0.8;
+  // bílé hřebeny jen tam, kde se vlna opravdu láme (vysoká strmost)
+  let crest = smoothstep(0.55, 0.9, w.w) * smoothstep(0.5, 0.7, bub + fine * 0.2);
+  let foamAmt = clamp(front * (0.6 + 0.4 * lace) + behind + crest * 0.8, 0.0, 1.0) * 0.92;
   let sh = cloudShadow(p);
   let foamE = g.sun_e.rgb * max(L.y, 0.0) * sh + g.sky_amb.rgb + g.moon_e.rgb * max(g.moon_dir.y, 0.0);
   col = mix(col, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamAmt);
