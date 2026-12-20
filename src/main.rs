@@ -180,6 +180,9 @@ fn headless(args: &Args) {
     for _ in 0..1200 {
         world.fauna.step(1.0 / 30.0, &world.terrain, pos + Vec3::new(18.0, 0.0, 18.0), 0.0, -0.3);
     }
+    for _ in 0..300 {
+        world.birds.step(1.0 / 30.0, &world.terrain, Vec3::new(2.0, 0.0, 1.0));
+    }
     world.sand.recenter(pos);
     world.fauna.stamp_burrows(&mut world.sand, &world.terrain, pos);
     let rows = world.sand.take_dirty_rows();
@@ -219,7 +222,8 @@ fn headless(args: &Args) {
         } else {
             None
         };
-        let crabs = world.fauna.mesh(&world.terrain, pos);
+        let mut crabs = world.fauna.mesh(&world.terrain, pos);
+        crabs.append(&world.birds.mesh(pos, world.sky.sun_dir.y < -0.05));
         if !crabs.idx.is_empty() {
             body.get_or_insert_with(Default::default).append(&crabs);
         }
@@ -412,6 +416,8 @@ impl App {
             let sun_y = self.world.sky.sun_dir.y;
             self.world.fauna.step(step, &self.world.terrain, self.player.pos, ps, sun_y);
             self.world.fauna.stamp_burrows(&mut self.world.sand, &self.world.terrain, self.player.pos);
+            let wv = Vec3::new(self.world.weather.wind_dir.cos(), 0.0, self.world.weather.wind_dir.sin()) * self.world.weather.wind;
+            self.world.birds.step(step, &self.world.terrain, wv);
             self.acc -= step;
         }
         self.world.sand.recenter(self.player.pos);
@@ -436,6 +442,8 @@ impl App {
         // živočichové se kreslí stejnou cestou jako tělo (dynamická síť ve světových souřadnicích)
         let crabs = self.world.fauna.mesh(&self.world.terrain, cam.pos);
         body.append(&crabs);
+        let night = self.world.sky.sun_dir.y < -0.05;
+        body.append(&self.world.birds.mesh(cam.pos, night));
         let body = if body.idx.is_empty() { None } else { Some(body) };
         let rows = self.world.sand.take_dirty_rows();
         g.renderer.upload_sand(&self.world.sand, &rows);

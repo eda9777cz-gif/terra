@@ -230,6 +230,12 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = in.leaf.w * (1.0 - 0.55 * veins);
     rough = mix(0.55, 0.22, in.bark.w) + 0.15 * margin;
     spec = 0.03 + 0.05 * in.bark.w;
+  } else if (in.mat == 8u || in.mat == 9u) {
+    // peří: rybák bílý (průsvitná bílá křídla), nody tmavě hnědý s šedavým temenem
+    albedo = select(vec3f(0.09, 0.07, 0.055), vec3f(0.82, 0.82, 0.8), in.mat == 8u) * (0.92 + 0.12 * noise2(in.wp.xz * 60.0));
+    trans = select(0.05, 0.45, in.mat == 8u);
+    rough = 0.7;
+    spec = 0.03;
   } else if (in.mat == 7u) {
     // krunýř kraba ducha: světle pískový, průsvitný chitin; oči (variace 0) černé a lesklé
     let eye = in.var_ao.x < 0.1;

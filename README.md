@@ -98,6 +98,9 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
   nory na horní pláži, noční aktivita, toulání, vlhčení žaber v příboji, útěk bokem do nory před hráčem
   (max. 2,1 m/s podle Burrows & Hoyle 1973), procedurální tělo s krokovým cyklem (trojnožka, při sprintu
   1.–2. pár nohou).
+- **Mořští ptáci** (`data/fauna/birds/`): rybák bílý (průsvitná bílá křídla) a nody hnědý kroužící nad pobřežím,
+  máchání a plachtění, náklon do zatáčky, v noci odpočívají.
+- **Balvany**: 3D čedičová tělesa (lomové plochy, pukliny, póry jako geometrie), kolize hráče a kamenů.
 - **Hráč**: chůze po terénu (realistické rychlosti), přikrčení, brodění, plavání se vztlakem, volný let.
   Procedurální tělo v pohledu z první osoby (`src/body.rs`, antropometrie Drillis-Contini, IK nohou na
   terén, ruce v protifázi, pravá ruka drží kámen), kamera v očích s pohupováním hlavy. Zatím hrubé

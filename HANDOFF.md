@@ -52,18 +52,17 @@ Hotovo: rešerše 49 druhů (20 hlavních) se zdroji, formát RON v `data/flora/
 `gen::place_palms`, výživové hodnoty pro survival, testy, `docs/flora.md`. Zbývá: porovnání s
 fotografiemi (dohledat v prohlížeči), vykreslení ostatních forem, růst v čase, půdní model.
 
-**Stav 20. 12. 2026 (dopoledne):** hotovo – flóra (49 druhů, `docs/flora.md`), vegetace jako geometrie
-(stromy, keře, pandány, mangrovy, palmy, stébla trav, plazivky; `src/eco/shape.rs`, `src/veg.rs`), vítr,
-kaskádové stíny (ostrov + okolí kamery), stíny mraků, kůra podle druhu, mořské trávy na dně, oko
-(paobrazy Rushton-Henry, oslnění Stiles-Holladay, víčka), tělo hráče v pohledu z 1. osoby (`src/body.rs`),
-stopy a krátery v písku se sesuvem (`src/sand.rs`), zrna písku zblízka, přikrčení, realistické rychlosti,
-fauna v1 – krab duch rohooký s norami (`src/fauna.rs`, `data/fauna/`, návrh dalších druhů `docs/fauna.md`).
-**Otevřené:** uživatel zatím neposlal měření výkonu na RTX 3060 s vegetací (konzole: `vegetace X ms`) –
-vyžádat a podle něj ladit LOD (engine má automatické zkracování LOD v `main.rs`). Další kroky podle
-`docs/VIZE.md`: fotorealistická kůže těla, stébla a mořské trávy pod hladinou (vyžaduje lom v rasteru),
-fyzika sypkého materiálu (DEM v okolí hráče), výroba nástrojů, další fauna (rak poustevník, krab palmový,
-mořští ptáci podle `docs/fauna.md`), stopy krabů v písku,
-ořez podle zakrytí (Hi-Z) pro vegetaci.
+**Stav 20. 12. 2026 (odpoledne, po zpětné vazbě uživatele ze 13:41):** hotovo – opravy artefaktů (hash PCG,
+paobrazy jen po silném světle, modrá čára u břehu, tečkovaná pěna), listy se zaobleným tvarem a texturou
+čepele, reliéf kůry (bump), kolize se stromy/mangrovy/pandány a zpomalení v keřích, plynulé přechody LOD
+(dither + TAA), mnohem víc trávy (Stenotaphrum, Lepturus a Fimbristylis i ve vnitrozemí, 18 stébel v trsu),
+balvany jako 3D čedičová tělesa s kolizemi (`gen::Boulder`, `traceBoulders` ve scene.wgsl), mikrogeometrie
+písku v ray marchi (čeřiny, stopy jako prohlubně), voda (pěna na čele vlny, kaustiky), interakce (tráva se
+rozhrnuje, keře kývají, kameny se nakopnou), tělo hráče (předklon hlavy při pohledu dolů), krab duch,
+mořští ptáci. Uživatel zatím neposlal měření výkonu (konzole `vegetace X ms`).
+**Další kroky:** prostorové materiály dál (parallax occlusion na kamenech/kůře, displacement balvanů
+zblízka), realističtější kůže a tvar těla, palmy (víc listů, suché listy), výroba nástrojů, další fauna,
+sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (Hi-Z).
 
 **Závazná vize uživatele je v `docs/VIZE.md`** – přečti ji. Stav vegetace: stromy a keře se kreslí jako skutečná geometrie z růstu (`src/eco/shape.rs`, `src/veg.rs`,
 `docs/flora.md` → Vykreslení vegetace). SDF tvary (`tracePlants`, klávesa V) jsou jen starý ladicí náhled –

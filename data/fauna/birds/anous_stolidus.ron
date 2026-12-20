@@ -1,0 +1,25 @@
+// Terra – mořský pták. Jednotky: m, kg, m/s, Hz. Formát: src/fauna.rs (BirdSpecies).
+(
+    id: "anous_stolidus",
+    latin: "Anous stolidus",
+    name_cs: "nody hnědý",
+    name_en: "Brown noddy",
+    sources: [
+        (key: "wiki_noddy", cite: "Wikipedie: Brown noddy – délka 38–45 cm, rozpětí 75–86 cm, tmavě hnědé peří, klínovitý ocas.", url: "https://en.wikipedia.org/wiki/Brown_noddy"),
+        (key: "sealifebase", cite: "SeaLifeBase: Anous stolidus – délka 40–45 cm, rozpětí 79–86 cm, max. hmotnost 167 g.", url: "https://sealifebase.ca/summary/74898"),
+    ],
+    estimates: [
+        (field: "cruise_speed_m_s", odhad: true, reason: "cestovní rychlost odhadem (~9 m/s), bez citovaného měření"),
+        (field: "wingbeat_hz", odhad: true, reason: "frekvence máchání odhadem"),
+        (field: "mass_kg", odhad: true, reason: "dolní mez hmotnosti odhadem, horní 167 g ze zdroje"),
+        (field: "count", odhad: true, reason: "počet jedinců nad ostrovem pro hru"),
+    ],
+    length_m: (0.38, 0.45),
+    wingspan_m: (0.75, 0.86),
+    mass_kg: (0.13, 0.167),
+    cruise_speed_m_s: 9.0,
+    wingbeat_hz: 3.0,
+    white: false,
+    count: 8,
+    altitude_m: (4.0, 22.0),
+)

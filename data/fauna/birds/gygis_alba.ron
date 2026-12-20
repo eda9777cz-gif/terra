@@ -1,0 +1,24 @@
+// Terra – mořský pták. Jednotky: m, kg, m/s, Hz. Formát: src/fauna.rs (BirdSpecies).
+(
+    id: "gygis_alba",
+    latin: "Gygis alba",
+    name_cs: "rybák bílý",
+    name_en: "White tern",
+    sources: [
+        (key: "pngbirds", cite: "Birds of Papua New Guinea (myspecies): Gygis alba – délka 28–33 cm, rozpětí 66–78 cm, hmotnost 100–140 g; zcela bílé peří, křídla v letu průsvitná.", url: "https://pngbirds.myspecies.info/content/gygis-alba"),
+        (key: "sealifebase", cite: "SeaLifeBase: Gygis alba – délka 28–33 cm, rozpětí 70–87 cm, hnízdí na tropických oceánských ostrovech.", url: "https://sealifebase.ca/summary/74904"),
+    ],
+    estimates: [
+        (field: "cruise_speed_m_s", odhad: true, reason: "cestovní rychlost malého rybáka odhadem (~8 m/s), bez citovaného měření"),
+        (field: "wingbeat_hz", odhad: true, reason: "frekvence máchání odhadem pro ptáka 120 g s rozpětím ~0,75 m"),
+        (field: "count", odhad: true, reason: "počet jedinců nad ostrovem pro hru"),
+    ],
+    length_m: (0.28, 0.33),
+    wingspan_m: (0.66, 0.78),
+    mass_kg: (0.10, 0.14),
+    cruise_speed_m_s: 8.0,
+    wingbeat_hz: 3.5,
+    white: true,
+    count: 12,
+    altitude_m: (6.0, 30.0),
+)
