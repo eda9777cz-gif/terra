@@ -154,7 +154,8 @@ fn fs_pipeline_entry(
 }
 
 impl Renderer {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, out_format: wgpu::TextureFormat, terrain: &Terrain) -> Self {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, out_format: wgpu::TextureFormat, world: &crate::world::World) -> Self {
+        let terrain: &Terrain = &world.terrain;
         // výšková mapa + maska skály -> textura Rg32Float
         let n = terrain.n as u32;
         let mut data = Vec::with_capacity(terrain.n * terrain.n * 2);
@@ -245,6 +246,31 @@ impl Renderer {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         let ocean = crate::ocean::Ocean::new(&device, &queue, "");
+        // palmy: 2x vec4 na instanci + mřížka buněk pro trasování
+        let mut pdata: Vec<[f32; 4]> = Vec::new();
+        for p in &world.palms {
+            pdata.push([p.base[0], p.base[1], p.base[2], p.height]);
+            pdata.push([p.lean[0], p.lean[1], p.seed, p.frond]);
+        }
+        if pdata.is_empty() {
+            pdata.push([0.0; 4]);
+            pdata.push([0.0; 4]);
+        }
+        let palm_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("palmy"),
+            size: (pdata.len() * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&palm_buf, 0, bytemuck::cast_slice(&pdata));
+        let grid = crate::gen::palm_grid(&world.palms, terrain.size);
+        let grid_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("palmy mrizka"),
+            size: (grid.len() * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&grid_buf, 0, bytemuck::cast_slice(&grid));
         let ocean_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -262,6 +288,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sky_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ocean.view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&ocean_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: palm_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: grid_buf.as_entire_binding() },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {

@@ -123,7 +123,7 @@ fn headless(args: &Args) {
     };
     let (_a, device, queue) = pollster::block_on(gpu(None));
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut r = Renderer::new(device, queue, fmt, &world.terrain);
+    let mut r = Renderer::new(device, queue, fmt, &world);
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shot"),
         size: wgpu::Extent3d { width: args.w, height: args.h, depth_or_array_layers: 1 },
@@ -268,7 +268,7 @@ impl App {
         let step = 1.0 / SIM_HZ;
         self.world.time_scale = if self.fast_time { 0.5 } else { 24.0 / (48.0 * 60.0) };
         while self.acc >= step {
-            self.player.step(step, &self.input, &self.world.terrain);
+            self.player.step(step, &self.input, &self.world.terrain, &self.world.palms);
             self.world.step(step);
             self.acc -= step;
         }
@@ -368,7 +368,7 @@ impl ApplicationHandler for App {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
-        let renderer = Renderer::new(device, queue, format, &self.world.terrain);
+        let renderer = Renderer::new(device, queue, format, &self.world);
         self.gfx = Some(Gfx { window, surface, config, renderer });
         self.grab(true);
     }

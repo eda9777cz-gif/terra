@@ -262,3 +262,90 @@ fn place_boulders(t: &mut Terrain, seed: u32) {
         }
     }
 }
+
+/// Kokosová palma (instance pro renderer, později entita ekosystému s růstem).
+#[derive(Clone, Copy)]
+pub struct Palm {
+    pub base: [f32; 3],
+    pub height: f32,
+    /// náklon koruny (vodorovný posun vrcholu / výška)
+    pub lean: [f32; 2],
+    pub seed: f32,
+    pub frond: f32,
+}
+
+pub const PALM_GRID: usize = 32;
+pub const PALM_CELL: f32 = 32.0;
+pub const PALM_PER_CELL: usize = 7;
+
+/// Rozmístí palmy na písku a v trávě (výška 1.3-12 m, mírný svah), náklon k moři a po větru.
+pub fn place_palms(t: &Terrain, seed: u32) -> Vec<Palm> {
+    let mut palms: Vec<Palm> = Vec::new();
+    let mut k = 0u32;
+    while palms.len() < 240 && k < 60_000 {
+        k += 1;
+        let x = (hash2(k as f32 * 3.17, seed as f32 + 7.0) - 0.5) * 520.0;
+        let z = (hash2(k as f32 * 1.91 + 5.0, seed as f32 * 1.7) - 0.5) * 520.0;
+        let h = t.height_at(x, z);
+        if !(1.3..12.0).contains(&h) {
+            continue;
+        }
+        let e = 1.0;
+        let gx = t.height_at(x + e, z) - t.height_at(x - e, z);
+        let gz = t.height_at(x, z + e) - t.height_at(x, z - e);
+        let slope = (gx * gx + gz * gz).sqrt() / (2.0 * e);
+        if slope > 0.35 {
+            continue;
+        }
+        // shluky: hustota podle šumu, víc u pláže
+        let dens = fbm2(x * 0.02 + 40.0, z * 0.02, 3) * (1.2 - smoothstep(3.0, 12.0, h) * 0.6);
+        if hash2(k as f32, 9.9) > dens * 0.9 {
+            continue;
+        }
+        if palms.iter().any(|p| (p.base[0] - x).powi(2) + (p.base[2] - z).powi(2) < 36.0) {
+            continue;
+        }
+        // náklon: od svahu (k moři) + náhoda, staré palmy u pláže víc
+        let gl = (gx * gx + gz * gz).sqrt().max(1e-4);
+        let r = hash2(k as f32, 1.3);
+        let amount = 0.08 + 0.25 * r * r + 0.15 * (1.0 - smoothstep(1.5, 5.0, h));
+        let ang = (hash2(k as f32, 2.6) - 0.5) * 1.6;
+        let (dx, dz) = (-gx / gl, -gz / gl);
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let lean = [(dx * ca - dz * sa) * amount, (dx * sa + dz * ca) * amount];
+        palms.push(Palm {
+            base: [x, h - 0.15, z],
+            height: 6.0 + hash2(k as f32, 4.2) * 7.0,
+            lean,
+            seed: hash2(k as f32, 6.1) * 6.283,
+            frond: 3.4 + hash2(k as f32, 8.3) * 1.4,
+        });
+    }
+    palms
+}
+
+/// Mřížka pro trasování: každá buňka = [počet, indexy...] (PALM_PER_CELL + 1 položek).
+pub fn palm_grid(palms: &[Palm], world_size: f32) -> Vec<u32> {
+    let mut cells = vec![0u32; PALM_GRID * PALM_GRID * (PALM_PER_CELL + 1)];
+    let org = -world_size * 0.5;
+    for (i, p) in palms.iter().enumerate() {
+        let cx = p.base[0] + p.lean[0] * p.height * 0.5;
+        let cz = p.base[2] + p.lean[1] * p.height * 0.5;
+        let r = p.height * 0.55 + p.frond + 0.5;
+        let x0 = ((cx - r - org) / PALM_CELL).floor().max(0.0) as usize;
+        let x1 = ((cx + r - org) / PALM_CELL).floor().min(PALM_GRID as f32 - 1.0) as usize;
+        let z0 = ((cz - r - org) / PALM_CELL).floor().max(0.0) as usize;
+        let z1 = ((cz + r - org) / PALM_CELL).floor().min(PALM_GRID as f32 - 1.0) as usize;
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let b = (z * PALM_GRID + x) * (PALM_PER_CELL + 1);
+                let n = cells[b] as usize;
+                if n < PALM_PER_CELL {
+                    cells[b + 1 + n] = i as u32;
+                    cells[b] += 1;
+                }
+            }
+        }
+    }
+    cells
+}

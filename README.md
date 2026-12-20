@@ -73,6 +73,9 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **TAA** s Haltonovým jitterem a reprojekcí (antialiasing + odšumění mraků).
 - **Oko**: adaptace na jas (rychlá na světlo, pomalejší do tmy), velikost zornice (Moon-Spencer),
   jednoduchý glare kolem jasných zdrojů, mezopické/skotopické vidění (Purkyňův posun, ztráta barev).
+- **Palmy (náběh F1)**: 240 procedurálních kokosových palem (`gen::place_palms`), SDF kmen se zakřivením
+  a prstenci, 10 listů s prověšením a prosvícením, kokosy; trasování přes mřížku 32×32 buněk (2D DDA),
+  stíny palem na terénu i na sobě navzájem, kolize hráče s kmeny.
 - **Hráč**: chůze po terénu, brodění, plavání se vztlakem, volný let.
 
 ## Struktura
@@ -106,5 +109,5 @@ src/
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
-- Zatím bez zvuku, vegetace jako geometrie a interakcí (házení, kácení) – vše F1.
+- Palmy zatím nerostou, nejde je kácet a neodrážejí se ve vodě; bez zvuku a interakcí (házení, kácení) – F1.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

@@ -1,7 +1,7 @@
 //! Sdílený stav světa (F0): terén, obloha, počasí. Simulace sem zapisují, renderer čte.
 
 use crate::atmo::Sky;
-use crate::gen::Terrain;
+use crate::gen::{place_palms, Palm, Terrain};
 
 #[derive(Clone, Copy)]
 pub struct Weather {
@@ -44,6 +44,7 @@ impl Weather {
 
 pub struct World {
     pub terrain: Terrain,
+    pub palms: Vec<Palm>,
     pub sky: Sky,
     pub weather: Weather,
     pub weather_target: u32,
@@ -54,10 +55,12 @@ pub struct World {
 impl World {
     pub fn new(seed: u32, tod: f32, weather: u32) -> World {
         let terrain = Terrain::generate(seed, 1024.0, 2048);
+        let palms = place_palms(&terrain, seed);
+        log::info!("palem: {}", palms.len());
         let w = Weather::preset(weather);
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
-        World { terrain, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.

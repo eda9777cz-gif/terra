@@ -1,6 +1,6 @@
 //! Hráč: kinematický controller nad výškovou mapou, plavání se vztlakem, volný let pro ladění.
 
-use crate::gen::Terrain;
+use crate::gen::{Palm, Terrain};
 use glam::Vec3;
 
 #[derive(Default, Clone, Copy)]
@@ -37,7 +37,7 @@ impl Player {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), -self.yaw.cos() * self.pitch.cos())
     }
 
-    pub fn step(&mut self, dt: f32, inp: &Input, terrain: &Terrain) {
+    pub fn step(&mut self, dt: f32, inp: &Input, terrain: &Terrain, palms: &[Palm]) {
         let flat_f = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
         let flat_r = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
         let mut wish = flat_f * inp.forward + flat_r * inp.right;
@@ -103,6 +103,18 @@ impl Player {
             self.on_ground = true;
         } else {
             self.on_ground = self.pos.y - g < 0.05;
+        }
+        // kolize s kmeny palem (válec u paty kmene)
+        for p in palms {
+            let dx = self.pos.x - p.base[0];
+            let dz = self.pos.z - p.base[2];
+            let d2 = dx * dx + dz * dz;
+            let r = 0.55;
+            if d2 < r * r && d2 > 1e-6 && self.pos.y < p.base[1] + p.height * 0.3 {
+                let d = d2.sqrt();
+                self.pos.x = p.base[0] + dx / d * r;
+                self.pos.z = p.base[2] + dz / d * r;
+            }
         }
         // hranice světa
         let lim = terrain.size * 0.48;

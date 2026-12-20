@@ -8,6 +8,8 @@
 @group(0) @binding(3) var skySamp: sampler;
 @group(0) @binding(4) var oceanTex: texture_2d<f32>;
 @group(0) @binding(5) var oceanSamp: sampler;
+@group(0) @binding(6) var<storage, read> palms: array<vec4f>;
+@group(0) @binding(7) var<storage, read> palmCells: array<u32>;
 
 const FAR: f32 = 60000.0;
 const TERRAIN_TOP: f32 = 45.0;
@@ -149,6 +151,152 @@ fn terrainShadow(p: vec3f, L: vec3f) -> f32 {
     if (t > 500.0) { break; }
   }
   return clamp(res, 0.0, 1.0);
+}
+
+
+// ---------------------------------------------------------------- palmy (SDF, mřížka 32x32 buněk po 32 m)
+const PG: i32 = 32;
+const PCS: f32 = 32.0;
+const PPC: u32 = 8u; // 1 + 7 indexů na buňku
+
+// x = vzdálenost, y = materiál (1 kmen, 2 list, 3 kokos)
+fn palmSDF(q: vec3f, h: f32, lean: vec2f, seed: f32, flen: f32) -> vec2f {
+  let ty = clamp(q.y / h, 0.0, 1.0);
+  let c = vec3f(lean.x * ty * ty * h, ty * h, lean.y * ty * ty * h);
+  let r = 0.21 * (1.0 - 0.38 * ty) + 0.012 * sin(q.y * 10.0) + 0.05 * smoothstep(0.12, 0.0, ty);
+  var dt = length((q - c).xz) - r;
+  dt = max(dt, -q.y);
+  dt = max(dt, q.y - h) * 0.75;
+  var res = vec2f(dt, 1.0);
+  let top = vec3f(lean.x * h, h, lean.y * h);
+  let p = q - top;
+  // kokosy pod korunou
+  let cn = length(p + vec3f(0.0, 0.35, 0.0)) - 0.42;
+  if (cn < res.x) { res = vec2f(cn, 3.0); }
+  // listy: polární opakování 10 listů
+  let n = 10.0;
+  let sector = 2.0 * PI / n;
+  let a = atan2(p.z, p.x) + seed;
+  let ia = round(a / sector);
+  let ang = ia * sector - seed;
+  let ca = cos(ang);
+  let sa = sin(ang);
+  let lx = p.x * ca + p.z * sa;
+  let lz = -p.x * sa + p.z * ca;
+  let hv = hash12(vec2f(ia, seed * 7.0));
+  let fl = flen * (0.8 + 0.35 * hv);
+  let droop = 0.1 + 0.1 * hv;
+  let x = clamp(lx, 0.0, fl);
+  let yc = 0.42 * x - droop * x * x - 0.42 * abs(lz);
+  let w = 0.62 * sin(PI * x / fl) + 0.05;
+  let dy = abs(p.y - yc) - 0.035;
+  let dz = abs(lz) - w;
+  let dx = max(lx - fl, -lx);
+  let df = max(max(dy, dz), dx) * 0.5;
+  if (df < res.x) { res = vec2f(df, 2.0); }
+  return res;
+}
+
+fn palmLocal(i: u32, wp: vec3f) -> vec2f {
+  let a = palms[i * 2u];
+  let b = palms[i * 2u + 1u];
+  return palmSDF(wp - a.xyz, a.w, b.xy, b.z, b.w);
+}
+
+fn palmBound(i: u32) -> vec4f {
+  let a = palms[i * 2u];
+  let b = palms[i * 2u + 1u];
+  let c = a.xyz + vec3f(b.x * a.w * 0.5, a.w * 0.62, b.y * a.w * 0.5);
+  return vec4f(c, a.w * 0.55 + b.w + 0.3);
+}
+
+fn sphereHit(ro: vec3f, rd: vec3f, s: vec4f) -> vec2f {
+  let oc = ro - s.xyz;
+  let b = dot(oc, rd);
+  let c = dot(oc, oc) - s.w * s.w;
+  let h = b * b - c;
+  if (h < 0.0) { return vec2f(1e9, -1e9); }
+  let sq = sqrt(h);
+  return vec2f(-b - sq, -b + sq);
+}
+
+// x = t (nebo -1), y = materiál, z = index palmy
+fn tracePalms(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec3f {
+  var best = tmax;
+  var mat = 0.0;
+  var bi = 0.0;
+  var t0 = 0.0;
+  var t1 = tmax;
+  if (abs(rd.y) > 1e-5) {
+    let ta = (-1.0 - ro.y) / rd.y;
+    let tb = (20.0 - ro.y) / rd.y;
+    t0 = max(t0, min(ta, tb));
+    t1 = min(t1, max(ta, tb));
+  } else if (ro.y < -1.0 || ro.y > 20.0) {
+    return vec3f(-1.0, 0.0, 0.0);
+  }
+  if (t0 >= t1) { return vec3f(-1.0, 0.0, 0.0); }
+  let org = -g.world.x * 0.5;
+  let p0 = ro + rd * t0;
+  var cell = vec2i(floor((p0.xz - org) / PCS));
+  let stp = vec2i(select(vec2i(-1), vec2i(1), rd.xz > vec2f(0.0)));
+  let inv = 1.0 / max(abs(rd.xz), vec2f(1e-6));
+  let nb = (vec2f(cell) + select(vec2f(0.0), vec2f(1.0), rd.xz > vec2f(0.0))) * PCS + org;
+  var tn = t0 + abs(nb - p0.xz) * inv;
+  let td = PCS * inv;
+  var tc = t0;
+  for (var it = 0; it < 40; it++) {
+    if (tc > min(t1, best)) { break; }
+    if (cell.x >= 0 && cell.y >= 0 && cell.x < PG && cell.y < PG) {
+      let base = u32(cell.y * PG + cell.x) * PPC;
+      let cnt = palmCells[base];
+      for (var k = 0u; k < cnt; k++) {
+        let pi = palmCells[base + 1u + k];
+        let sh = sphereHit(ro, rd, palmBound(pi));
+        var t = max(sh.x, t0);
+        let te = min(sh.y, best);
+        if (t >= te) { continue; }
+        for (var s = 0; s < 72; s++) {
+          let d = palmLocal(pi, ro + rd * t);
+          if (d.x < 0.002 + t * 0.0008) {
+            if (t < best) { best = t; mat = d.y; bi = f32(pi); }
+            break;
+          }
+          t += d.x;
+          if (t > te) { break; }
+        }
+        if (shadow && mat > 0.0) { return vec3f(best, mat, bi); }
+      }
+    } else if ((cell.x < 0 && stp.x < 0) || (cell.y < 0 && stp.y < 0) || (cell.x >= PG && stp.x > 0) || (cell.y >= PG && stp.y > 0)) {
+      break;
+    }
+    if (best < min(tn.x, tn.y)) { break; }
+    if (tn.x < tn.y) {
+      tc = tn.x;
+      tn.x += td.x;
+      cell.x += stp.x;
+    } else {
+      tc = tn.y;
+      tn.y += td.y;
+      cell.y += stp.y;
+    }
+  }
+  if (mat > 0.0) { return vec3f(best, mat, bi); }
+  return vec3f(-1.0, 0.0, 0.0);
+}
+
+// stín od palem: listy propouštějí část světla
+fn palmShadow(p: vec3f, L: vec3f) -> f32 {
+  let h = tracePalms(p, L, 120.0, true);
+  if (h.x < 0.0) { return 1.0; }
+  if (h.y > 1.5 && h.y < 2.5) { return 0.22; }
+  return 0.0;
+}
+
+fn palmNormal(i: u32, p: vec3f) -> vec3f {
+  let e = vec2f(0.004, -0.004);
+  return normalize(e.xyy * palmLocal(i, p + e.xyy).x + e.yyx * palmLocal(i, p + e.yyx).x
+                 + e.yxy * palmLocal(i, p + e.yxy).x + e.xxx * palmLocal(i, p + e.xxx).x);
 }
 
 // ---------------------------------------------------------------- voda
@@ -442,6 +590,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   var shadow = 0.0;
   if (ndl > 0.0 && g.sun_e.g > 0.0) {
     shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
+    if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L); }
   }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
@@ -472,6 +621,39 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let D = a2 / (PI * dd * dd);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
   col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
+  return col;
+}
+
+
+fn shadePalm(p: vec3f, rd: vec3f, mat: f32, idx: u32) -> vec3f {
+  var n = palmNormal(idx, p);
+  let leaf = mat > 1.5 && mat < 2.5;
+  if (leaf && dot(n, rd) > 0.0) { n = -n; }
+  let a = palms[idx * 2u];
+  var albedo = vec3f(0.36, 0.32, 0.27) * (0.8 + 0.25 * noise2(vec2f(p.y * 8.0, a.x)));
+  albedo *= 0.75 + 0.25 * smoothstep(0.2, 0.8, fract((p.y - a.y) * 3.2));
+  var rough = 0.85;
+  if (leaf) {
+    let hv = hash12(vec2f(f32(idx), 3.0));
+    albedo = mix(vec3f(0.10, 0.20, 0.05), vec3f(0.24, 0.30, 0.08), hv) * (0.8 + 0.3 * noise2(p.xz * 3.0));
+    rough = 0.5;
+  } else if (mat > 2.5) {
+    albedo = vec3f(0.30, 0.26, 0.12);
+  }
+  let L = g.sun_dir.xyz;
+  let ndl = dot(n, L);
+  var sh = 0.0;
+  if (g.sun_e.g > 0.0) {
+    sh = terrainShadow(p + n * 0.05, L) * cloudShadow(p) * palmShadow(p + n * 0.08 + L * 0.05, L);
+  }
+  var direct = max(ndl, 0.0);
+  if (leaf) { direct += max(-ndl, 0.0) * 0.45; } // prosvícení listu
+  let ao = select(0.85, 0.6 + 0.4 * clamp((p.y - a.y) / a.w, 0.0, 1.0), leaf);
+  var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(ndl, 0.0) + g.sky_amb.rgb * (0.55 + 0.45 * n.y) * ao);
+  if (leaf) {
+    let hh = normalize(L - rd);
+    col += g.sun_e.rgb * sh * max(ndl, 0.0) * pow(max(dot(n, hh), 0.0), 40.0) * 0.04;
+  }
   return col;
 }
 
@@ -574,9 +756,15 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   var tmax = 6000.0;
   if (tw > 0.0) { tmax = tw; }
   let tt = traceTerrain(ro, rd, tmax);
+  var tlim = tmax;
+  if (tt > 0.0) { tlim = tt; }
+  let tp = tracePalms(ro, rd, min(tlim, 900.0), false);
   var col = vec3f(0.0);
   var dist = FAR;
-  if (tt > 0.0) {
+  if (tp.x > 0.0) {
+    dist = tp.x;
+    col = fog(shadePalm(ro + rd * tp.x, rd, tp.y, u32(tp.z)), tp.x, rd, skyc);
+  } else if (tt > 0.0) {
     dist = tt;
     col = fog(shadeTerrain(ro + rd * tt, rd, 0.0), tt, rd, skyc);
   } else if (tw > 0.0) {
