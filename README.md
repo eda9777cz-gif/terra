@@ -148,3 +148,8 @@ tools/         gen_flora.py – autorský generátor dat flóry (zdroj pravdy js
 - Vlhkost a živiny pro rozmístění rostlin jsou dočasná pole odvozená z terénu (do půdního modelu).
 - Palmy zatím nerostou a nejde je kácet (ve vodě se odrážejí, kameny zatím ne); bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).
+
+
+## Poděkování
+
+Schéma simulace mělké vody (`src/shaders/water_sim.wgsl`) vychází z projektu [Swash](https://github.com/Zicore/swash) (Zicore, licence MIT).

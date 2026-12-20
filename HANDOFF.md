@@ -82,6 +82,19 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   min. dynamické rozlišení 55 %, GI 2 paprsky do 160 m, tónová transformace AgX (post.wgsl), prosvícení
   listů (stín testován za listem), paobraz jen po slunci, nepřímé světlo vegetace (viditelnost oblohy
   z `canopyAt`, odraz od terénu), GI balvanů, drn s mezerami a suchými lístky.
+- 22:00–23:35: písek jako sypký materiál na GPU (`sandgpu.rs` + `shaders/sand_sim.wgsl`: razítka chodidel/
+  kráterů/nor, vlhkost, sesuv podle vlhkosti, vítr, eroze od vody), voda u hráče na GPU (`watergpu.rs` +
+  `shaders/water_sim.wgsl`, Stelling & Duinmeijer, převzato z github.com/Zicore/swash – MIT, uveď v kreditech;
+  `surf.rs` je teď jen okno + dno). Kůra: 3D trhliny na větvích, textura v lokálních souřadnicích; vítr hýbe
+  korunou, ne kmenem. Ladění: `TERRA_SURF_DEBUG=1` (statistiky vody + /tmp/surf_debug.png), `TERRA_NO_SURF=1`.
+- **NOVÝ VELKÝ POŽADAVEK (22:33):** stromy jako jeden plynulý celek (ne válce), simulace růstu podle skutečné
+  botaniky, kůra procedurálně identická s realitou, realistické listy a jejich počet, vše na GPU. Návrh:
+  růst = space colonization / Palubicki 2009 (soutěž pupenů o světlo) + pipe model; geometrie = implicitní
+  povrch (součet konvolučních kapslí / SDF kostry) → meshování na GPU (marching cubes / dual contouring)
+  s hladkými přechody větví (bez spojů válců); kůra = triplanární/osová parametrizace podél větví s
+  růstovými trhlinami (simulace praskání kůry při tloustnutí, Lefebvre & Neyret 2002), listy podle
+  fylotaxe a skutečných počtů (např. Terminalia ~10⁴–10⁵ listů). Uživatel také poslal video
+  youtube.com/watch?v=xCqJioLuFd8 (voda) – nepodařilo se načíst (limit), pravděpodobně demo Swash.
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.
