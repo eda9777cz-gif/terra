@@ -179,6 +179,18 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   if (lh < in.lodr.x || lh >= in.lodr.y) { discard; }
   var n = normalize(in.n);
   let rd = normalize(in.wp - vu.cam.xyz);
+  // derivace pro reliéf kůry (musí být v jednotném toku řízení, proto před větvením podle materiálu)
+  let rlb = max(length(in.loc.xz), 0.02);
+  let ub = atan2(in.loc.z, in.loc.x) * rlb;
+  let vb = in.loc.y;
+  var dux = dpdx(ub);
+  var duy = dpdy(ub);
+  if (abs(dux) > 0.3) { dux = 0.0; } // šev atan2
+  if (abs(duy) > 0.3) { duy = 0.0; }
+  let dvx = dpdx(vb);
+  let dvy = dpdy(vb);
+  let dpx = dpdx(in.wp);
+  let dpy = dpdy(in.wp);
   let leaf = in.mat == 1u || in.mat == 2u;
   if (leaf && dot(n, rd) > 0.0) { n = -n; } // oboustranný list
   let L = g.sun_dir.xyz;
@@ -244,6 +256,18 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let rl = max(length(in.loc.xz), 0.02);
     let u = atan2(in.loc.z, in.loc.x) * rl;
     let bp = barkPattern(u, in.loc.y, in.barkp.x, in.barkp.y, in.barkp.z, in.wp);
+    // reliéf: výška povrchu = −hloubka brázd; normála z gradientu povrchu (Mikkelsen 2020)
+    let depthM = in.barkp.y * 0.35;
+    let h0 = -bp.y * depthM;
+    let hx = -barkPattern(u + dux, in.loc.y + dvx, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y * depthM;
+    let hy = -barkPattern(u + duy, in.loc.y + dvy, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y * depthM;
+    let r1 = cross(dpy, n);
+    let r2 = cross(n, dpx);
+    let det = dot(dpx, r1);
+    if (abs(det) > 1e-12) {
+      let grad = sign(det) * ((hx - h0) * r1 + (hy - h0) * r2);
+      n = normalize(abs(det) * n - grad);
+    }
     let base = select(in.bark.rgb, in.bark.rgb * vec3f(1.3, 1.2, 1.05), in.mat == 3u);
     albedo = base * 0.65 * bp.x * (1.0 - 0.75 * bp.y) * (0.9 + 0.2 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
     // lišejník: skvrny na návětrné/stinné straně podle vlhkosti
