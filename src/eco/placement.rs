@@ -902,3 +902,44 @@ impl Vegetation {
         (data, cells, dropped)
     }
 }
+
+impl Vegetation {
+    /// Druhá mapa pokryvu (RGBA8, `field_n`²): r = kapradiny, g = byliny (růžice),
+    /// b = barva květů převládající plazivky (0 bez květů, 0,33 žlutá, 0,66 fialová/růžová), a = rezerva.
+    pub fn ground_map2(&self, flora: &Flora) -> Vec<[u8; 4]> {
+        let n = self.field_n;
+        let mut fern = vec![0.0f32; n * n];
+        let mut herb = vec![0.0f32; n * n];
+        let mut best = vec![(0u8, 0u8); n * n]; // (pokryv, barva) převládající plazivky
+        for f in &self.fields {
+            let s = &flora.species[f.species as usize];
+            match s.form.kind {
+                FormKind::Fern => {
+                    for (d, &c) in fern.iter_mut().zip(&f.cover) {
+                        *d = 1.0 - (1.0 - *d) * (1.0 - c as f32 / 255.0);
+                    }
+                }
+                FormKind::Herb => {
+                    for (d, &c) in herb.iter_mut().zip(&f.cover) {
+                        *d = 1.0 - (1.0 - *d) * (1.0 - c as f32 / 255.0);
+                    }
+                }
+                FormKind::Creeper => {
+                    let code = match s.appearance.flower_rgb {
+                        Some((r, g, b)) if b > 0.35 && r > g => 168u8, // fialová / růžová
+                        Some((r, g, _)) if r > 0.5 && g > 0.4 => 84u8,  // žlutá
+                        _ => 0u8,
+                    };
+                    for (d, &c) in best.iter_mut().zip(&f.cover) {
+                        if c > d.0 {
+                            *d = (c, code);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        (0..n * n).map(|i| [q(fern[i]), q(herb[i]), best[i].1, 0]).collect()
+    }
+}

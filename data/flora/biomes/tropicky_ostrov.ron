@@ -95,6 +95,41 @@
             zones: [],
         ),
         (
+            species: "nephrolepis_biserrata",
+            abundance: 0.8,
+            zones: [],
+        ),
+        (
+            species: "microsorum_scolopendria",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "boerhavia_repens",
+            abundance: 0.9,
+            zones: [],
+        ),
+        (
+            species: "melanthera_biflora",
+            abundance: 0.8,
+            zones: [],
+        ),
+        (
+            species: "triumfetta_procumbens",
+            abundance: 0.7,
+            zones: [],
+        ),
+        (
+            species: "tribulus_cistoides",
+            abundance: 0.4,
+            zones: [],
+        ),
+        (
+            species: "euphorbia_hirta",
+            abundance: 0.6,
+            zones: [],
+        ),
+        (
             species: "sporobolus_virginicus",
             abundance: 0.4,
             zones: [],

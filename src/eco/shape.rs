@@ -21,6 +21,7 @@ pub const MAT_ROOT: u32 = 3;
 pub const MAT_FRUIT: u32 = 4;
 pub const MAT_SKIN: u32 = 5;
 pub const MAT_CLOTH: u32 = 6;
+pub const MAT_FLOWER: u32 = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
@@ -959,8 +960,79 @@ pub fn creeper_patch(seed: u64) -> PlantMesh {
             let up = (Vec3::Y - ld * ld.y).normalize_or_zero();
             let sz = 0.06 + 0.04 * rng.f();
             m.leaf(LeafKind::Succulent, stalk, ld, up, sz, sz * 0.95, 0.15, 0.35, 2, MAT_LEAF, 0.4 + 0.5 * rng.f(), 0.8);
+            // květ na kratší stopce (barvu určí shader podle druhu v buňce)
+            if k % 3 == 1 {
+                let fp = q + Vec3::Y * (0.05 + 0.03 * rng.f()) - side * 0.025;
+                m.tube(q, fp, 0.0018, 0.0015, 3, MAT_LEAF, 0.5, (0.8, 0.8));
+                for pk in 0..5 {
+                    let a = pk as f32 * 1.2566 + rng.f() * 0.2;
+                    let pd = Vec3::new(a.cos(), 0.35, a.sin()).normalize();
+                    m.leaf(LeafKind::Succulent, fp, pd, Vec3::Y, 0.018, 0.014, 0.1, 0.2, 2, MAT_FLOWER, 0.5, 0.9);
+                }
+            }
             p = q;
             d = nd;
+        }
+    }
+    m
+}
+
+/// Kapradina (Nephrolepis, Microsorum): trs 8–12 obloukovitých zpeřených listů z oddenku.
+/// Jednotková velikost ~1 m; shader ji zmenší podle druhu a pokryvu.
+pub fn fern_clump(seed: u64) -> PlantMesh {
+    let mut rng = Rng::new(seed);
+    let mut m = PlantMesh { height: 1.0, radius: 0.6, ..Default::default() };
+    let n = 10;
+    for k in 0..n {
+        let a = k as f32 * 2.39996 + rng.f() * 0.3;
+        let elev = 0.6 + 0.5 * rng.f();
+        let dir0 = Vec3::new(a.cos() * elev.cos(), elev.sin(), a.sin() * elev.cos());
+        let len = 0.7 + 0.35 * rng.f();
+        let segs = 8;
+        let mut pts = Vec::new();
+        for i in 0..=segs {
+            let t = i as f32 / segs as f32;
+            // oblouk: list stoupá a ke špičce se sklání
+            pts.push(dir0 * (len * t) - Vec3::Y * (0.55 * len * t * t));
+        }
+        for i in 0..segs {
+            m.tube(pts[i], pts[i + 1], 0.004 * (1.0 - 0.6 * i as f32 / segs as f32), 0.003, 3, MAT_LEAF, 0.3, (0.6, 0.8));
+        }
+        // lístky (pinny) střídavě na obou stranách, nejdelší uprostřed
+        let side = Vec3::new(-a.sin(), 0.0, a.cos());
+        let pinnae = 18;
+        for j in 1..pinnae {
+            let t = j as f32 / pinnae as f32;
+            let fi = t * segs as f32;
+            let i0 = (fi as usize).min(segs - 1);
+            let p = pts[i0].lerp(pts[i0 + 1], fi - i0 as f32);
+            let tang = (pts[i0 + 1] - pts[i0]).normalize_or_zero();
+            let pl = 0.09 * (std::f32::consts::PI * t).sin().max(0.25);
+            for sgn in [-1.0f32, 1.0] {
+                let d = (side * sgn + tang * 0.35 - Vec3::Y * 0.1).normalize_or_zero();
+                let up = tang.cross(d).normalize_or_zero();
+                let up = if up.y < 0.0 { -up } else { up };
+                m.leaf(LeafKind::Simple, p, d, up, pl, pl * 0.28, 0.1, 0.1, 2, MAT_LEAF, leaf_var(&mut rng, 0.6), 0.6 + 0.4 * t);
+            }
+        }
+    }
+    m
+}
+
+/// Bylinná růžice (Euphorbia hirta, Portulaca): větvené poléhavé stonky s drobnými listy.
+pub fn herb_rosette(seed: u64) -> PlantMesh {
+    let mut rng = Rng::new(seed);
+    let mut m = PlantMesh { height: 0.3, radius: 0.25, ..Default::default() };
+    for k in 0..7 {
+        let a = k as f32 * 0.9 + rng.f() * 0.4;
+        let d = Vec3::new(a.cos(), 0.55 + 0.3 * rng.f(), a.sin()).normalize();
+        let end = d * (0.18 + 0.1 * rng.f());
+        m.tube(Vec3::ZERO, end, 0.003, 0.002, 3, MAT_BARK, 0.6, (0.7, 0.8));
+        for j in 1..6 {
+            let p = end * (j as f32 / 6.0);
+            let s = d.cross(Vec3::Y).normalize_or_zero() * if j % 2 == 0 { 1.0 } else { -1.0 };
+            let ld = (s + d * 0.4 + Vec3::Y * 0.2).normalize_or_zero();
+            m.leaf(LeafKind::Simple, p, ld, Vec3::Y, 0.03, 0.013, 0.1, 0.1, 2, MAT_LEAF, leaf_var(&mut rng, 0.5), 0.8);
         }
     }
     m

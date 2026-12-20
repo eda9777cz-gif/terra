@@ -38,6 +38,11 @@ SRC = {
     "ng2015": ("Ng S. et al. (2015): Physicochemical properties of Malaysian-grown tropical almond nuts (Terminalia catappa). J. Food Sci. Technol. (bílkoviny 18–41 %, olej 43–64 %, energie ~593 kcal/100 g).", "https://pmc.ncbi.nlm.nih.gov/articles/PMC4573105"),
     "pandanus_rev": ("Přehled Pandanus (PMC4408760): 100 g jedlého oplodí – voda 80 g, sacharidy 17 g, bílkoviny 1,3, tuk 0,7, vláknina 3,5 g; beta-karoten 19–19 000 µg.", "https://pmc.ncbi.nlm.nih.gov/articles/PMC4408760/"),
     "englberger2003": ("Englberger L. et al. (2003): Provitamin A carotenoid content of different cultivars of edible pandanus fruits. J. Food Composition and Analysis 16: 237–247.", "https://repository.usp.ac.fj/5062"),
+    "cocoskeeling": ("Wikipedie: Flora of the Cocos (Keeling) Islands – Melanthera biflora (plážová slunečnice) původní.", "https://en.wikipedia.org/wiki/Flora_of_the_Cocos_(Keeling)_Islands"),
+    "onotoa1957": ("Předběžná zpráva o flóře atolu Onotoa (Gilbertovy o., 1957): v kokosových hájích přízemní porost Lepturus, Fimbristylis, Triumfetta, Euphorbia, mezi trsy sinice a mechy.", "https://repository.si.edu/bitstreams/2fb3d849-fa4f-46fa-9fcb-0dad92a2f60d/download"),
+    "caroline1965": ("Clapp R. B., Sibley F. C.: Notes on the vascular flora of Caroline Atoll. Atoll Research Bulletin 145 (Boerhavia repens všudypřítomná na pláži; Tribulus).", "https://repository.si.edu/server/api/core/bitstreams/9b26d966-42db-4c91-8870-f373097f94e0/content"),
+    "long_caroline": ("Long C. B.: Notes on the flora of Caroline Atoll (Boerhavia repens – světle fialové květy, stonky do 0,6 m).", "https://archive.org/download/carolineislands00long/carolineislands00long.pdf"),
+    "fosberg_fsm": ("Fosberg: flóra ostrovů Mikronésie (Triumfetta procumbens, Vigna marina, Thuarea, Polypodium scolopendria u pláže; kapradiny hojné, Nephrolepis biserrata).", "https://fsm-data.sprep.org/system/files/47_5.pdf"),
     "gwdd": ("Zanne A. E. et al. (2009): Global Wood Density Database. Dryad. (Číselné hodnoty u druhů jsou odhady k ověření v databázi.)", "https://doi.org/10.5061/dryad.234"),
 }
 
@@ -428,6 +433,57 @@ sp("stenotaphrum_micranthum", "Stenotaphrum micranthum", "stenotafrum drobnoklas
         "distribution.relations": "plazivá stínomilná tráva kokosových hájů a lesních okrajů atolů; tvoří souvislé drny"},
    reason={"distribution.relations": "výskyt v kokosových hájích a pod korunami podle flór atolů (thaman2015, vandervelde2003); rozměry odhad"},
    anatomy=anat(herb(1.8, R(0.4, 0.45, 0.28)), leafan(0.25, "souběžná", "listová pochva", 0.3), rootan("výběžky", 0.25, R(0.7, 0.62, 0.48), "plazivé výběžky zakořeňující v uzlinách")))
+FERN_ANAT = lambda: anat(herb(4.0, R(0.3, 0.25, 0.15)), leafan(0.25, "zpeřená, lístky s výtrusnými kupkami na rubu", "řapík se šupinami", 0.2), rootan("oddenek", 0.2, R(0.4, 0.3, 0.2), "plazivý oddenek se šupinami"))
+sp("nephrolepis_biserrata", "Nephrolepis biserrata", "ledviník dvojitě pilovitý", "Giant sword fern", "Nephrolepidaceae", "Fern", "pantropicky",
+   ["pobrezni_les", "vnitrozemi"], srcs=("fosberg_fsm", "powo"),
+   est={"form.height_m": (0.5, 1.2), "form.max_height_m": 1.8, "form.leaf.kind": "Compound", "form.leaf.length_m": (0.6, 1.5), "form.leaf.width_m": (0.15, 0.3),
+        "habitat.elevation_m": (1.0, 50.0), "habitat.tide_dist_m": (20.0, 2000.0), "habitat.soil_moisture": (0.25, 1.0), "habitat.min_rel_light": 0.05,
+        "habitat.salt_spray": 0.35, "habitat.substrates": ["Loam", "Sand", "Rock"], "distribution.density_per_100m2": 40.0,
+        "appearance.leaf_rgb": (R(0.05, 0.11, 0.03), R(0.09, 0.16, 0.05))},
+   anatomy=FERN_ANAT())
+sp("microsorum_scolopendria", "Microsorum scolopendria", "mikrosorum", "Monarch fern (lauaʻe)", "Polypodiaceae", "Fern", "indopacifik",
+   ["pobrezni_les", "vnitrozemi", "skaly"], srcs=("fosberg_fsm", "powo"),
+   est={"form.height_m": (0.3, 0.8), "form.max_height_m": 1.0, "form.leaf.kind": "Compound", "form.leaf.length_m": (0.3, 0.8), "form.leaf.width_m": (0.15, 0.35),
+        "habitat.elevation_m": (0.8, 50.0), "habitat.tide_dist_m": (10.0, 2000.0), "habitat.soil_moisture": (0.15, 0.95), "habitat.min_rel_light": 0.08,
+        "habitat.salt_spray": 0.5, "habitat.substrates": ["Loam", "Sand", "Rock", "CoralRubble"], "distribution.density_per_100m2": 30.0,
+        "appearance.leaf_rgb": (R(0.07, 0.13, 0.04), R(0.11, 0.18, 0.06))},
+   anatomy=FERN_ANAT())
+CREEP_ANAT = lambda col: anat(herb(3.0, col), leafan(0.3, "zpeřená", "řapík", 0.2), rootan("kůlový", 0.6, R(0.7, 0.6, 0.45), "kůlový kořen, stonky zakořeňují"))
+sp("boerhavia_repens", "Boerhavia repens", "boerhávie plazivá", "Alena", "Nyctaginaceae", "Creeper", "pantropicky",
+   ["pionyri", "kerovy_pas", "pobrezni_les"], srcs=("caroline1965", "long_caroline", "powo"),
+   meas={"appearance.flower_rgb": R(0.6, 0.3, 0.6)},
+   est={"form.height_m": (0.05, 0.2), "form.leaf.kind": "Simple", "form.leaf.length_m": (0.015, 0.04), "form.leaf.width_m": (0.01, 0.03),
+        "habitat.elevation_m": (0.4, 15.0), "habitat.tide_dist_m": (0.0, 300.0), "habitat.soil_moisture": (0.05, 0.8), "habitat.salt_spray": 0.85,
+        "habitat.substrates": ["Sand", "CoralRubble", "Loam"], "distribution.density_per_100m2": 40.0},
+   reason={"appearance.flower_rgb": "zdroj: světle fialové květy (barva v RGB odhad)"},
+   anatomy=CREEP_ANAT(R(0.4, 0.25, 0.25)))
+sp("melanthera_biflora", "Melanthera biflora", "melantera dvoukvětá", "Beach sunflower", "Asteraceae", "Creeper", "indopacifik",
+   ["kerovy_pas", "pobrezni_les", "pionyri"], srcs=("cocoskeeling", "fosberg_fsm", "powo"),
+   est={"form.height_m": (0.2, 0.6), "form.max_height_m": 0.8, "form.leaf.kind": "Simple", "form.leaf.length_m": (0.05, 0.12), "form.leaf.width_m": (0.03, 0.07),
+        "habitat.elevation_m": (0.6, 15.0), "habitat.tide_dist_m": (3.0, 300.0), "habitat.soil_moisture": (0.1, 0.9), "habitat.salt_spray": 0.8,
+        "habitat.min_rel_light": 0.25, "habitat.substrates": ["Sand", "CoralRubble", "Loam"], "distribution.density_per_100m2": 25.0,
+        "appearance.flower_rgb": R(0.85, 0.65, 0.05)},
+   anatomy=CREEP_ANAT(R(0.3, 0.35, 0.2)))
+sp("triumfetta_procumbens", "Triumfetta procumbens", "triumfeta poléhavá", "Beach burr", "Malvaceae", "Creeper", "indopacifik",
+   ["pionyri", "pobrezni_les"], srcs=("onotoa1957", "fosberg_fsm", "powo"),
+   est={"form.height_m": (0.05, 0.25), "form.leaf.kind": "Simple", "form.leaf.length_m": (0.02, 0.05), "form.leaf.width_m": (0.02, 0.04),
+        "habitat.elevation_m": (0.5, 12.0), "habitat.tide_dist_m": (0.0, 300.0), "habitat.soil_moisture": (0.05, 0.8), "habitat.salt_spray": 0.85,
+        "habitat.substrates": ["Sand", "CoralRubble"], "distribution.density_per_100m2": 30.0, "appearance.flower_rgb": R(0.85, 0.7, 0.1)},
+   anatomy=CREEP_ANAT(R(0.35, 0.3, 0.2)))
+sp("tribulus_cistoides", "Tribulus cistoides", "kotvičník", "Puncture vine (nohu)", "Zygophyllaceae", "Creeper", "pantropicky",
+   ["pionyri", "vnitrozemi"], srcs=("caroline1965", "powo"),
+   est={"form.height_m": (0.05, 0.2), "form.leaf.kind": "Compound", "form.leaf.length_m": (0.03, 0.07), "form.leaf.width_m": (0.01, 0.02),
+        "habitat.elevation_m": (0.6, 20.0), "habitat.tide_dist_m": (2.0, 600.0), "habitat.soil_moisture": (0.0, 0.5), "habitat.salt_spray": 0.7,
+        "habitat.min_rel_light": 0.6, "habitat.substrates": ["Sand", "CoralRubble"], "distribution.density_per_100m2": 15.0,
+        "appearance.flower_rgb": R(0.9, 0.75, 0.05), "gameplay.hazard": "ostnaté plody (bodliny) poraní bosé nohy"},
+   anatomy=CREEP_ANAT(R(0.35, 0.25, 0.2)))
+sp("euphorbia_hirta", "Euphorbia hirta", "pryšec srstnatý", "Asthma plant", "Euphorbiaceae", "Herb", "pantropicky",
+   ["pobrezni_les", "vnitrozemi"], srcs=("onotoa1957", "powo"),
+   est={"form.height_m": (0.1, 0.4), "form.leaf.kind": "Simple", "form.leaf.length_m": (0.01, 0.04), "form.leaf.width_m": (0.006, 0.016),
+        "habitat.elevation_m": (0.8, 40.0), "habitat.tide_dist_m": (10.0, 2000.0), "habitat.soil_moisture": (0.1, 0.9), "habitat.min_rel_light": 0.2,
+        "habitat.salt_spray": 0.5, "habitat.substrates": ["Sand", "Loam", "CoralRubble"], "distribution.density_per_100m2": 40.0,
+        "gameplay.hazard": "bílý latex dráždí kůži a oči"},
+   anatomy=anat(herb(2.0, R(0.4, 0.2, 0.15)), leafan(0.2, "zpeřená", "krátký řapík", 0.1), rootan("kůlový", 0.3, R(0.7, 0.6, 0.45), "kůlový kořen s latexem")))
 sp("sporobolus_virginicus", "Sporobolus virginicus", "sporobolus virginský", "Seashore dropseed", "Poaceae", "Grass", "pantropicky",
    ["pionyri", "mokrad"], srcs=("ausgrass", "powo"),
    est={"habitat.elevation_m": (0.2, 3.0), "habitat.soil_salinity_max_ppt": 30.0, "habitat.salt_spray": 0.9, "form.height_m": (0.1, 0.4)},
@@ -991,7 +1047,7 @@ ABUND = {
     "hernandia_nymphaeifolia": 0.25, "pisonia_grandis": 0.8, "morinda_citrifolia": 0.6, "artocarpus_altilis": 0.3, "ochrosia_oppositifolia": 0.3,
     "premna_serratifolia": 0.4, "ficus_tinctoria": 0.3, "rhizophora_mucronata": 1.0, "bruguiera_gymnorrhiza": 0.6, "avicennia_marina": 0.7,
     "lumnitzera_racemosa": 0.3, "ipomoea_pes_caprae": 1.0, "lepturus_repens": 1.0, "sesuvium_portulacastrum": 0.6, "vigna_marina": 0.5,
-    "canavalia_rosea": 0.4, "cassytha_filiformis": 0.4, "fimbristylis_cymosa": 0.7, "sporobolus_virginicus": 0.4, "stenotaphrum_micranthum": 0.9, "thuarea_involuta": 0.5,
+    "canavalia_rosea": 0.4, "cassytha_filiformis": 0.4, "fimbristylis_cymosa": 0.7, "sporobolus_virginicus": 0.4, "stenotaphrum_micranthum": 0.9, "nephrolepis_biserrata": 0.8, "microsorum_scolopendria": 0.7, "boerhavia_repens": 0.9, "melanthera_biflora": 0.8, "triumfetta_procumbens": 0.7, "tribulus_cistoides": 0.4, "euphorbia_hirta": 0.6, "thuarea_involuta": 0.5,
     "spinifex_littoreus": 0.5, "thalassia_hemprichii": 1.0, "halodule_uninervis": 0.7, "syringodium_isoetifolium": 0.5, "enhalus_acoroides": 0.4,
     "halimeda_opuntia": 0.5, "cyrtosperma_merkusii": 0.6, "acrostichum_aureum": 0.6, "portulaca_lutea": 0.5,
 }

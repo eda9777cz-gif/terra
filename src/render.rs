@@ -229,6 +229,28 @@ impl Renderer {
             wgpu::Extent3d { width: gn, height: gn, depth_or_array_layers: 1 },
         );
         let ground_view = ground_tex.create_view(&Default::default());
+        let gdata2 = match (&world.vegetation, &world.flora) {
+            (Some(v), Some(f)) => v.ground_map2(f),
+            _ => vec![[0u8; 4]],
+        };
+        let ground_tex2 = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pokryv pudy 2"),
+            size: wgpu::Extent3d { width: gn, height: gn, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &ground_tex2, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&gdata2),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(gn * 4), rows_per_image: Some(gn) },
+            wgpu::Extent3d { width: gn, height: gn, depth_or_array_layers: 1 },
+        );
+        let ground_view2 = ground_tex2.create_view(&Default::default());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -291,6 +313,7 @@ impl Renderer {
                 stor(11),
                 stor(12),
                 stor(13),
+                tex(14, true),
             ],
         });
         let scene_l1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -468,6 +491,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: plant_grid_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 12, resource: boulder_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: boulder_grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(&ground_view2) },
             ],
         });
         // vegetace jako geometrie: shader = common + scene (stíny, obloha, šum) + veg

@@ -19,6 +19,8 @@
 // balvany (gen::Boulder): 3× vec4 na balvan + mřížka buněk
 @group(0) @binding(12) var<storage, read> boulders: array<vec4f>;
 @group(0) @binding(13) var<storage, read> boulderCells: array<u32>;
+// druhá mapa pokryvu: r = kapradiny, g = byliny, b = barva květů plazivek
+@group(0) @binding(14) var groundTex2: texture_2d<f32>;
 // vegetace jako geometrie (src/veg.rs): barva a vzdálenost z rasterizace, stínová mapa ze slunce
 struct ShadowU {
   vp0: mat4x4f,  // kaskáda 0: celý ostrov

@@ -97,6 +97,10 @@ pub struct VegRenderer {
     grass_far_part: Part,
     creeper_pipe: wgpu::RenderPipeline,
     creeper_part: Part,
+    fern_pipe: wgpu::RenderPipeline,
+    fern_part: Part,
+    herb_pipe: wgpu::RenderPipeline,
+    herb_part: Part,
     /// zobrazovat stébla trávy kolem kamery
     pub grass: bool,
     shadow_pipe: wgpu::RenderPipeline,
@@ -168,6 +172,14 @@ impl VegRenderer {
         let grass_far_part = Part { index_start: idx.len() as u32, index_count: tuft_far.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&tuft_far.verts);
         idx.extend_from_slice(&tuft_far.idx);
+        let fern = shape::fern_clump(33);
+        let fern_part = Part { index_start: idx.len() as u32, index_count: fern.idx.len() as u32, base_vertex: verts.len() as i32 };
+        verts.extend_from_slice(&fern.verts);
+        idx.extend_from_slice(&fern.idx);
+        let herb = shape::herb_rosette(44);
+        let herb_part = Part { index_start: idx.len() as u32, index_count: herb.idx.len() as u32, base_vertex: verts.len() as i32 };
+        verts.extend_from_slice(&herb.verts);
+        idx.extend_from_slice(&herb.idx);
         let patch = shape::creeper_patch(91);
         let creeper_part = Part { index_start: idx.len() as u32, index_count: patch.idx.len() as u32, base_vertex: verts.len() as i32 };
         verts.extend_from_slice(&patch.verts);
@@ -353,6 +365,32 @@ impl VegRenderer {
             multiview_mask: None,
             cache: None,
         });
+        let ground_pipe = |entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some(entry), buffers: &[Some(vlayout.clone())], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_veg"),
+                    targets: &[Some(wgpu::ColorTargetState { format: VEG_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let fern_pipe = ground_pipe("vs_fern");
+        let herb_pipe = ground_pipe("vs_herb");
         let creeper_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("plazivky"),
             layout: Some(&layout),
@@ -447,6 +485,10 @@ impl VegRenderer {
             grass_far_part,
             creeper_pipe,
             creeper_part,
+            fern_pipe,
+            fern_part,
+            herb_pipe,
+            herb_part,
             grass: true,
             shadow_pipe,
             g2,
@@ -713,10 +755,17 @@ impl VegRenderer {
             let gf = &self.grass_far_part;
             rp.draw_indexed(gf.index_start..gf.index_start + gf.index_count, gf.base_vertex, NN * NN..NN * NN + FN * FN);
             // plazivky na písku kolem kamery (do ~25 m)
-            const CN: u32 = 72;
+            const CN: u32 = 96;
             rp.set_pipeline(&self.creeper_pipe);
             let cp = &self.creeper_part;
             rp.draw_indexed(cp.index_start..cp.index_start + cp.index_count, cp.base_vertex, 0..CN * CN);
+            // kapradiny (do ~29 m) a byliny (do ~18 m) z druhé mapy pokryvu
+            rp.set_pipeline(&self.fern_pipe);
+            let fp = &self.fern_part;
+            rp.draw_indexed(fp.index_start..fp.index_start + fp.index_count, fp.base_vertex, 0..64 * 64);
+            rp.set_pipeline(&self.herb_pipe);
+            let hp = &self.herb_part;
+            rp.draw_indexed(hp.index_start..hp.index_start + hp.index_count, hp.base_vertex, 0..80 * 80);
         }
         self.stats = (n, tris);
         let _ = &self.inst_buf;

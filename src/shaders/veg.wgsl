@@ -230,6 +230,12 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = in.leaf.w * (1.0 - 0.55 * veins);
     rough = mix(0.55, 0.22, in.bark.w) + 0.15 * margin;
     spec = 0.03 + 0.05 * in.bark.w;
+  } else if (in.mat == 10u) {
+    // květ plazivky: barva podle druhu (z vertex shaderu v `across`), bez květů -> zelená
+    let fcode = in.across;
+    albedo = select(select(vec3f(0.06, 0.12, 0.03), vec3f(0.85, 0.6, 0.03), fcode > 0.2), vec3f(0.55, 0.22, 0.55), fcode > 0.5);
+    trans = 0.35;
+    rough = 0.6;
   } else if (in.mat == 8u || in.mat == 9u) {
     // peří: rybák bílý (průsvitná bílá křídla), nody tmavě hnědý s šedavým temenem
     albedo = select(vec3f(0.09, 0.07, 0.055), vec3f(0.82, 0.82, 0.8), in.mat == 8u) * (0.92 + 0.12 * noise2(in.wp.xz * 60.0));
@@ -408,7 +414,7 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 }
 
 // ---------------------------------------------------------------- plazivky na písku (Ipomoea, Vigna)
-const CREEP_N: u32 = 72u;
+const CREEP_N: u32 = 96u;
 const CREEP_S: f32 = 0.7;
 
 @vertex
@@ -453,12 +459,84 @@ fn vs_creeper(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.var_ao = va.xy;
   o.across = va.z;
   o.t = tl;
-  // Ipomoea: sytě zelené lesklé dužnaté listy, načervenalé výběžky
+  // Ipomoea: sytě zelené lesklé dužnaté listy, načervenalé výběžky; barva květů podle druhu v buňce
   o.leaf = vec4f(0.05, 0.12, 0.025, 0.25);
   o.bark = vec4f(0.18, 0.07, 0.06, 0.6);
+  let fc = textureSampleLevel(groundTex2, skySamp, p2 / g.world.x + 0.5, 0.0).b;
+  // fialová (Boerhavia, Ipomoea), žlutá (Melanthera, Triumfetta, Tribulus)
+  o.across = select(select(0.0, 0.33, fc > 0.2), 0.66, fc > 0.5);
   o.lp = wp * 5.0;
   o.loc = v.pos;
   o.barkp = vec4f(2.0, 0.02, 0.1, 0.0);
   o.lodr = vec2f(-1.0, 2.0);
   return o;
+}
+
+// ---------------------------------------------------------------- kapradiny a byliny (druhá mapa pokryvu)
+fn groundPlant(v: VIn, ii: u32, n: u32, cs: f32, salt: f32, ch: u32, hmin: f32, hmax: f32) -> VOut {
+  var o: VOut;
+  let ix = ii % n;
+  let iz = ii / n;
+  let cell = floor(vu.cam.xz / cs) + vec2f(f32(ix), f32(iz)) - f32(n / 2u);
+  let h1 = hash12(cell * 1.71 + salt);
+  let h2 = hash12(cell * 2.33 + salt + 5.0);
+  let h3 = hash12(cell * 0.91 + salt + 9.0);
+  let p2 = (cell + vec2f(h1, h2)) * cs;
+  let d = length(p2 - vu.cam.xz);
+  let keep = 1.0 - smoothstep(f32(n / 2u) * cs * 0.8, f32(n / 2u) * cs, d);
+  let gm = textureSampleLevel(groundTex2, skySamp, p2 / g.world.x + 0.5, 0.0);
+  let cov = select(gm.g, gm.r, ch == 0u);
+  let nC = fbm2(p2 * 0.6 + salt, 3) + noise2(p2 * 5.0) * 0.1;
+  let amt = smoothstep(1.0 - cov - 0.08, 1.0 - cov + 0.08, nC * 1.15 - 0.05);
+  let ground = th(p2);
+  if (h3 > amt * keep || ground < 0.3) {
+    o.clip = vec4f(4.0, 4.0, 0.5, 1.0);
+    return o;
+  }
+  let rot = h2 * 6.2832;
+  let cr = cos(rot);
+  let sr = sin(rot);
+  let sc = mix(hmin, hmax, h1) * (0.7 + 0.3 * cov);
+  let lp = vec3f((v.pos.x * cr - v.pos.z * sr) * sc, v.pos.y * sc, (v.pos.x * sr + v.pos.z * cr) * sc);
+  let nl = octDecode(v.oct);
+  o.n = normalize(vec3f(nl.x * cr - nl.z * sr, nl.y, nl.x * sr + nl.z * cr));
+  var wp = vec3f(p2.x, ground - 0.01, p2.y) + lp;
+  let tl = f32(v.packed >> 24u) / 255.0;
+  let wspd = g.weather.x;
+  let wdir = vec3f(cos(g.weather.y), 0.0, sin(g.weather.y));
+  wp += wdir * (0.003 + 0.002 * wspd) * lp.y * 6.0 * sin(g.world.z * 2.0 + h1 * 6.0) * tl;
+  // hráč rozhrne listy
+  let toP = p2 - vu.cam.xz;
+  let dP = length(toP);
+  if (dP < 0.8 && abs(ground - (vu.cam.y - 1.6)) < 1.0) {
+    let k = (1.0 - dP / 0.8) * tl;
+    wp += vec3f(toP.x, 0.0, toP.y) / max(dP, 1e-3) * k * sc * 0.4 - vec3f(0.0, k * sc * 0.2, 0.0);
+  }
+  o.clip = vu.vp * vec4f(wp, 1.0);
+  o.wp = wp;
+  o.mat = v.packed & 255u;
+  let va = decodeVA(v.packed);
+  o.var_ao = va.xy;
+  o.across = va.z;
+  o.t = tl;
+  o.leaf = select(vec4f(0.05, 0.1, 0.03, 0.25), vec4f(0.05, 0.11, 0.03, 0.35), ch == 0u);
+  o.bark = vec4f(0.15, 0.1, 0.06, 0.3);
+  o.lp = wp * 4.0;
+  o.loc = v.pos;
+  o.barkp = vec4f(2.0, 0.02, 0.1, 0.0);
+  o.lodr = vec2f(-1.0, 2.0);
+  return o;
+}
+
+const FERN_N: u32 = 64u;
+const HERB_N: u32 = 80u;
+
+@vertex
+fn vs_fern(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+  return groundPlant(v, ii, FERN_N, 0.9, 31.0, 0u, 0.55, 1.15);
+}
+
+@vertex
+fn vs_herb(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+  return groundPlant(v, ii, HERB_N, 0.45, 57.0, 1u, 0.6, 1.3);
 }
