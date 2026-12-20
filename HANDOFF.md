@@ -59,7 +59,8 @@ paobrazy jen po silném světle, modrá čára u břehu, tečkovaná pěna), lis
 balvany jako 3D čedičová tělesa s kolizemi (`gen::Boulder`, `traceBoulders` ve scene.wgsl), mikrogeometrie
 písku v ray marchi (čeřiny, stopy jako prohlubně), voda (pěna na čele vlny, kaustiky), interakce (tráva se
 rozhrnuje, keře kývají, kameny se nakopnou), tělo hráče (předklon hlavy při pohledu dolů), krab duch,
-mořští ptáci. Uživatel zatím neposlal měření výkonu (konzole `vegetace X ms`).
+mořští ptáci, převislé palmy, hustší přesličníky, oblázky z čediče/vápence, realistické albedo kůry (18:00).
+Uživatel zatím neposlal měření výkonu (konzole `vegetace X ms`) – při další zprávě se zeptat.
 **Další kroky:** prostorové materiály dál (parallax occlusion na kamenech/kůře, displacement balvanů
 zblízka), realističtější kůže a tvar těla, palmy (víc listů, suché listy), výroba nástrojů, další fauna,
 sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (Hi-Z).
