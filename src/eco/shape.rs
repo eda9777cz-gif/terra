@@ -317,13 +317,14 @@ fn rosette(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3,
 
 /// Jehlicovité větévky přesličníku: svazky převislých tenkých článkovaných větévek.
 fn needles(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3, lod: Lod, outer: f32, ao: f32) {
-    let n = ((22.0 * lod.leaf_keep()).round() as u32).max(1);
-    let scale = (22.0 / n as f32 * lod.area_mul()).sqrt();
+    // přesličník: husté svazky převislých článkovaných větévek (20–35 cm), splývají dolů
+    let n = ((36.0 * lod.leaf_keep()).round() as u32).max(1);
+    let scale = (36.0 / n as f32 * lod.area_mul()).sqrt();
     for _ in 0..n {
-        let d = (dir * 0.4 + rng.unit() * 0.6 - Vec3::Y * 0.5).normalize();
+        let d = (dir * 0.35 + rng.unit() * 0.45 - Vec3::Y * 0.8).normalize();
         let (l, _) = leaf_dims(sp, rng);
         let up = perp(d);
-        m.leaf(LeafKind::Needle, tip, d, up, l * scale.sqrt(), 0.012 * scale * scale.sqrt(), 0.5, 0.0, 3, MAT_LEAF, leaf_var(rng, outer), ao);
+        m.leaf(LeafKind::Needle, tip, d, up, l * 1.6 * scale.sqrt(), 0.01 * scale * scale.sqrt(), 0.8, 0.0, 3, MAT_LEAF, leaf_var(rng, outer), ao);
     }
 }
 
@@ -597,7 +598,9 @@ fn finish_tree(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, nodes: &[Node], l
         let tip = nodes[i].children == 0;
         let rel = ((nodes[i].pos - center).length() / extent).clamp(0.0, 1.2);
         let shell = rel > 0.5 && nodes[i].radius < thin * 3.0;
-        if !(tip || nodes[i].radius < thin || shell) {
+        // patrové stromy (Aubréville, Terminalia): růžice listů i podél vnější poloviny vodorovných větví
+        let tier = sp.form.architecture == "Aubréville" && nodes[i].depth >= 2;
+        if !(tip || nodes[i].radius < thin || shell || tier) {
             continue;
         }
         let relc = rel.min(1.0);
@@ -769,7 +772,8 @@ fn palm(m: &mut PlantMesh, sp: &Species, forms: &FormsFile, rng: &mut Rng, heigh
         let elev = 1.1 - 1.5 * age + (rng.f() - 0.5) * 0.25; // rad nad vodorovnou
         let dir0 = Vec3::new(ang.cos() * elev.cos(), elev.sin(), ang.sin() * elev.cos()).normalize();
         let len = rng.range(pg.frond_length_m) * lf_scale * (0.75 + 0.25 * (1.0 - (age - 0.3).abs()));
-        let droop = rng.range(pg.frond_droop) * (0.6 + 0.8 * age);
+        // oblouk vřetena: starší listy se prohýbají víc (váha lístků)
+        let droop = rng.range(pg.frond_droop) * (0.9 + 1.3 * age);
         let side = Vec3::new(-ang.sin(), 0.0, ang.cos());
         // vřeteno listu jako lomená čára s prověšením
         let rs = match lod {
@@ -803,10 +807,11 @@ fn palm(m: &mut PlantMesh, sp: &Species, forms: &FormsFile, rng: &mut Rng, heigh
             let var = leaf_var(rng, 0.6 + 0.4 * (1.0 - age));
             let dead = age > 0.92 && rng.f() < 0.5;
             for sgn in [-1.0f32, 1.0] {
-                let sdir = (side * sgn * 0.8 + tang * 0.45 - Vec3::Y * (0.25 + 0.3 * age)).normalize_or_zero();
+                // lístky visí z vřetena dolů do V (u kokosovníku typický „převislý“ vzhled)
+                let sdir = (side * sgn * 0.7 + tang * 0.4 - Vec3::Y * (0.55 + 0.35 * age)).normalize_or_zero();
                 let up = tang.cross(sdir).normalize_or_zero();
                 let up = if up.y < 0.0 { -up } else { up };
-                m.leaf(LeafKind::Linear, p, sdir, up, ll, lw, 0.35 + 0.2 * rng.f(), 0.35, 2, if dead { MAT_DEAD } else { MAT_LEAF }, var, 0.5 + 0.5 * (1.0 - age));
+                m.leaf(LeafKind::Linear, p, sdir, up, ll, lw * 1.15, 0.55 + 0.3 * rng.f(), 0.3, 2, if dead { MAT_DEAD } else { MAT_LEAF }, var, 0.5 + 0.5 * (1.0 - age));
             }
         }
     }
