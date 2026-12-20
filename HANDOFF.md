@@ -78,6 +78,10 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   YouTube) – vše na GPU, písek unášený vlnami, stopy za kameny, krátery, zakalená voda.
 - Kácení: `src/felling.rs` – úder kamenem u kmene (LMB), pád jako tuhá tyč, `VegRenderer::set_plant_rotation`.
   Náhled: `TERRA_FELL=1 ... --shot`.
+- 21:00–21:50 (zpětná vazba: hlasitost, rozbité listy, „vypalování“, rozbité světlo): hlasitost 20 % (M, -/=),
+  min. dynamické rozlišení 55 %, GI 2 paprsky do 160 m, tónová transformace AgX (post.wgsl), prosvícení
+  listů (stín testován za listem), paobraz jen po slunci, nepřímé světlo vegetace (viditelnost oblohy
+  z `canopyAt`, odraz od terénu), GI balvanů, drn s mezerami a suchými lístky.
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.

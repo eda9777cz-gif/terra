@@ -1363,6 +1363,7 @@ fn giIrradiance(p: vec3f, n: vec3f, nrays: i32) -> vec3f {
   return E * (PI / f32(nrays));
 }
 
+fn soilAmt0(p: vec3f) -> f32 { return smoothstep(3.0, 7.0, p.y); }
 fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let tr = terr(p.xz);
   let rock = tr.y;
@@ -1455,7 +1456,26 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let st2 = noise2(vec2f(wq.y * 64.0 - wq.x * 23.0, wq.x * 8.0) + 7.0);
   let thatch = 0.88 + 0.22 * (st1 * 0.5 + st2 * 0.5) + 0.08 * (noise2(p.xz * 14.0) - 0.5);
   let dryb = smoothstep(0.7, 0.9, noise2(p.xz * 6.0 + 3.0));
-  let grass = mix(mix(vec3f(0.07, 0.12, 0.035), vec3f(0.15, 0.18, 0.07), fbm2(p.xz * 0.5, 2)), vec3f(0.24, 0.21, 0.11), dryb * 0.5) * thatch;
+  var grass = mix(mix(vec3f(0.07, 0.12, 0.035), vec3f(0.15, 0.18, 0.07), fbm2(p.xz * 0.5, 2)), vec3f(0.24, 0.21, 0.11), dryb * 0.5) * thatch;
+  // drn zblízka není souvislá barva: trsy (~20–30 cm) s tmavými mezerami, místy prosvítá písek a hlína,
+  // stinné spáry mezi stébly, suché listy a stébla. Detail mizí do dálky (jinak by se mihotal).
+  let gdet = 1.0 - smoothstep(25.0, 60.0, camdN);
+  if (gdet > 0.0) {
+    let cl = noise2(p.xz * 4.2 + 31.0) * 0.65 + noise2(p.xz * 9.5) * 0.35;
+    let gap = smoothstep(0.4, 0.22, cl);
+    let under = mix(sandDry * 0.55, vec3f(0.17, 0.13, 0.09), 0.5 + 0.5 * soilAmt0(p));
+    var gd = mix(grass, under, gap * 0.75);
+    gd *= 0.62 + 0.38 * smoothstep(0.2, 0.75, cl) * (0.75 + 0.5 * noise2(p.xz * 23.0));
+    let lc = floor(p.xz * 12.0);
+    let lh2 = hash12(lc + 17.0);
+    // podlouhlý suchý lístek / úlomek stébla, náhodně natočený
+    let fa = hash12(lc + 3.0) * 6.2832;
+    let fl = fract(p.xz * 12.0) - 0.5;
+    let rl = vec2f(fl.x * cos(fa) + fl.y * sin(fa), -fl.x * sin(fa) + fl.y * cos(fa)) * vec2f(1.0, 3.2);
+    let leafDot = step(0.975, lh2) * smoothstep(0.32, 0.18, length(rl));
+    gd = mix(gd, mix(vec3f(0.30, 0.20, 0.10), vec3f(0.42, 0.33, 0.15), hash12(lc)), leafDot * 0.8);
+    grass = mix(grass, gd, gdet);
+  }
   // plazivky (Ipomoea, Vigna) – trsy listů na písku
   let nC = fbm2(p.xz * 1.1 + 7.0, 3) + fine;
   let creepAmt = smoothstep(1.0 - gc.g - 0.05, 1.0 - gc.g + 0.05, nC * 1.15 - 0.05);
