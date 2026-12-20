@@ -150,7 +150,9 @@ impl PlantMesh {
         let b0 = self.verts.len() as u32;
         let n = segs.max(2);
         for i in 0..=n {
-            let t = i as f32 / n as f32;
+            // hustší dělení u báze a u špičky (kosinové rozložení), aby špička i báze byly zaoblené
+            let s = i as f32 / n as f32;
+            let t = if matches!(kind, LeafKind::Needle) { s } else { 0.5 - 0.5 * (std::f32::consts::PI * s).cos() };
             // obrys: poloviční šířka v místě t
             let w = match kind {
                 LeafKind::Sword | LeafKind::Linear => width * 0.5 * (1.0 - t * t).max(0.0).sqrt() * (0.4 + 0.6 * (t * 8.0).min(1.0)),
@@ -158,10 +160,14 @@ impl PlantMesh {
                 // obvejčitý / lopatkovitý: nejširší za polovinou
                 LeafKind::Succulent => width * 0.5 * (std::f32::consts::PI * t.powf(0.6)).sin().max(0.0),
                 // jednoduchý list: obvejčitý až eliptický, zaoblená špička, zúžení do řapíku
+                // jednoduchý list: eliptický až obvejčitý (nejširší kousek za polovinou), zaoblená špička
+                // (eliptická čepička, ne trojúhelník), krátké zúžení do řapíku
                 _ => {
-                    let body = (std::f32::consts::PI * t.powf(0.85)).sin().max(0.0).powf(0.6);
-                    let base = (t / 0.14).clamp(0.0, 1.0);
-                    width * 0.5 * body * (0.12 + 0.88 * base * base * (3.0 - 2.0 * base))
+                    let c = 0.55;
+                    let x = if t < c { (c - t) / c } else { (t - c) / (1.0 - c) };
+                    let body = (1.0 - x * x).max(0.0).sqrt();
+                    let base = (t / 0.12).clamp(0.0, 1.0);
+                    width * 0.5 * body * (0.15 + 0.85 * base * base * (3.0 - 2.0 * base))
                 }
             };
             // prověšení: list se ohýbá dolů úměrně t²
@@ -211,7 +217,7 @@ impl Lod {
     fn leaf_keep(self) -> f32 {
         match self {
             Lod::Full => 1.0,
-            Lod::Mid => 0.22,
+            Lod::Mid => 0.3,
             Lod::Far => 0.1,
         }
     }
@@ -303,7 +309,7 @@ fn rosette(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3,
     let scale = (count as f32 / n as f32 * lod.area_mul()).sqrt() * boost;
     let u = perp(dir);
     let v = dir.cross(u);
-    let segs = if lod == Lod::Full { 4 } else { 2 };
+    let segs = if lod == Lod::Full { 5 } else { 2 };
     for k in 0..n {
         let a = k as f32 * 2.39996 + rng.f() * 0.4;
         let spread = 0.45 + 0.45 * rng.f(); // úhel od osy větvičky
@@ -319,13 +325,17 @@ fn rosette(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3,
 /// Jehlicovité větévky přesličníku: svazky převislých tenkých článkovaných větévek.
 fn needles(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3, lod: Lod, outer: f32, ao: f32) {
     // přesličník: husté svazky převislých článkovaných větévek (20–35 cm), splývají dolů
-    let n = ((36.0 * lod.leaf_keep()).round() as u32).max(1);
-    let scale = (36.0 / n as f32 * lod.area_mul()).sqrt();
+    // větévky jsou tenké (~1 mm): zblízka mnoho úzkých pásků (3 mm), do dálky méně a širších;
+    // nesmí vypadat jako ploché „cáry“
+    let base_n = 48.0;
+    let n = ((base_n * lod.leaf_keep()).round() as u32).max(1);
+    let scale = (base_n / n as f32 * lod.area_mul()).sqrt();
     for _ in 0..n {
-        let d = (dir * 0.35 + rng.unit() * 0.45 - Vec3::Y * 0.8).normalize();
+        let d = (dir * 0.45 + rng.unit() * 0.55 - Vec3::Y * 0.6).normalize();
         let (l, _) = leaf_dims(sp, rng);
         let up = perp(d);
-        m.leaf(LeafKind::Needle, tip, d, up, l * 1.6 * scale.sqrt(), 0.01 * scale * scale.sqrt(), 0.8, 0.0, 3, MAT_LEAF, leaf_var(rng, outer), ao);
+        let width = if lod == Lod::Full { 0.003 } else { 0.004 * scale * scale };
+        m.leaf(LeafKind::Needle, tip, d, up, l * 1.3, width, 0.45 + 0.3 * rng.f(), 0.0, 3, MAT_LEAF, leaf_var(rng, outer), ao);
     }
 }
 
@@ -656,7 +666,7 @@ fn twig(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, start: Vec3, dir: Vec3, 
         if sp.form.leaf.kind == LeafKind::Needle || sp.form.leaf.kind == LeafKind::None {
             continue;
         }
-        let segs = if lod == Lod::Full { 4 } else { 2 };
+        let segs = if lod == Lod::Full { 5 } else { 2 };
         m.leaf(kind, p0, ld, up, l * scale.min(1.8), w * scale.min(1.8), 0.15 + 0.25 * rng.f(), 0.12, segs, MAT_LEAF, leaf_var(rng, outer), ao);
     }
     if level < 1 {

@@ -76,8 +76,15 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let hy = max(wp.y - c1.w, 0.0);
   let windk = select(1.0, 0.0, e.w > 1.5); // tělo hráče se ve větru neohýbá
   let gust = 0.6 + 0.3 * sin(tt * 1.1 + ph) + 0.15 * sin(tt * 2.7 + ph * 1.7) + 0.1 * sin(tt * 4.3 + ph * 0.6);
-  let bend = 0.00004 * wspd * wspd * hy * hy * gust * windk;
-  wp += wdir * bend - vec3f(0.0, bend * bend / max(hy, 0.5) * 0.5, 0.0);
+  // Tlustý kmen je tuhý (tuhost ~ r⁴): ve větru se znatelně pohybuje koruna a konce větví, ne spodek
+  // kmene. Ohyb proto roste až v horní části (nad ~40 % výšky) a s vzdáleností od osy kmene (větve).
+  let H = max(e.z, 0.5);
+  let crownW = smoothstep(0.35, 1.0, hy / H);
+  let rAx = length(vec2f(wp.x - c0.w, wp.z - c2.w));
+  let branchW = min(rAx * rAx * 0.02, 0.6) * smoothstep(0.25, 0.6, hy / H);
+  let bend = 0.00004 * wspd * wspd * hy * hy * gust * windk * select(1.0, crownW, e.w < 0.5);
+  let sway = 0.0035 * wspd * wspd * branchW * windk * select(0.0, 1.0, e.w < 0.5) * sin(tt * 1.9 + ph * 2.3 + rAx * 0.7);
+  wp += wdir * (bend + sway * 0.1) - vec3f(0.0, bend * bend / max(hy, 0.5) * 0.5, 0.0) + vec3f(-wdir.z, 0.0, wdir.x) * sway * 0.05;
   let mat = v.packed & 255u;
   // průchod keřem: listy a větvičky v dosahu hráče se rozkývají
   let dPl = length(vec2f(wp.x, wp.z) - vu.cam.xz);
@@ -150,10 +157,13 @@ fn barkPattern(u: f32, v: f32, pat: f32, sc: f32, dp: f32, wp: vec3f) -> vec2f {
     bright = 0.85 + 0.3 * vo.z;
   } else if (pat < 1.5) {
     // kosočtverečné brázdy: dvě sady šikmých rýh
-    let a = abs(fract((u + v * 0.4) / sc) - 0.5);
-    let b = abs(fract((u - v * 0.4) / sc + 0.37) - 0.5);
-    groove = 1.0 - smoothstep(0.03, 0.12, min(a, b) + (noise2(vec2f(u, v) * 12.0) - 0.5) * 0.06);
-    bright = 0.85 + 0.25 * hash12(floor(vec2f((u + v * 0.4) / sc, (u - v * 0.4) / sc)));
+    // (Calophyllum: mělké, protáhlé, nepravidelně se křížící trhliny – žádný pravidelný vzor)
+    let wu = u + (noise2(vec2f(u, v * 0.3) * 4.0 / sc) - 0.5) * sc * 0.6;
+    let a = abs(fract((wu + v * 0.18) / sc) - 0.5);
+    let b = abs(fract((wu - v * 0.18) / sc + 0.37) - 0.5);
+    let net = min(a, b) + (noise2(vec2f(u, v) * 9.0 / sc) - 0.5) * 0.12;
+    groove = (1.0 - smoothstep(0.02, 0.08, net)) * (0.35 + 0.65 * noise2(vec2f(u * 3.0, v) / sc));
+    bright = 0.9 + 0.15 * noise2(vec2f(wu, v * 0.25) * 2.0 / sc);
   } else if (pat < 2.5) {
     // hladká kůra: skvrny, vodorovné lenticely
     let m = fbm2(vec2f(u, v) * 3.0 / sc * 0.1, 3);
@@ -179,6 +189,19 @@ fn barkPattern(u: f32, v: f32, pat: f32, sc: f32, dp: f32, wp: vec3f) -> vec2f {
   return vec2f(bright, groove * dp);
 }
 
+// Kůra větví: válcové mapování kolem osy kmene na vodorovných větvích dává šikmé „krokvice“ (šev atan2,
+// protažení), proto mimo kmen 3D vzor: síť trhlin z hřebenů 3D šumu (izotropní, bez švů).
+fn barkPattern3(q: vec3f, pat: f32, sc: f32, dp: f32) -> vec2f {
+  let k = q / max(sc, 0.002);
+  let w = vec3f(noise3(k * 0.5), noise3(k * 0.5 + 7.1), noise3(k * 0.5 + 3.7)) - 0.5;
+  let f = noise3(k * 2.2 + w * 1.5);
+  let f2 = noise3(k * 5.0 + w * 2.0);
+  var groove = max(1.0 - smoothstep(0.0, 0.16, abs(f - 0.5)), 0.6 * (1.0 - smoothstep(0.0, 0.1, abs(f2 - 0.5))));
+  var bright = 0.82 + 0.3 * noise3(k * 0.35 + 5.0);
+  if (pat > 1.5 && pat < 2.5) { groove *= 0.15; bright = 0.85 + 0.3 * noise3(k * 0.2); }
+  return vec2f(bright, groove * dp);
+}
+
 @fragment
 fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   // prolnutí LOD: hash pixelu proměnný v čase (TAA ho slije do plynulého přechodu)
@@ -198,6 +221,8 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   let dvy = dpdy(vb);
   let dpx = dpdx(in.wp);
   let dpy = dpdy(in.wp);
+  let dlx = dpdx(in.loc);
+  let dly = dpdy(in.loc);
   let leaf = in.mat == 1u || in.mat == 2u;
   if (leaf && dot(n, rd) > 0.0) { n = -n; } // oboustranný list
   let L = g.sun_dir.xyz;
@@ -275,12 +300,22 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     // souřadnice po obvodu a podél kmene v prostoru prototypu (kmen = osa Y)
     let rl = max(length(in.loc.xz), 0.02);
     let u = atan2(in.loc.z, in.loc.x) * rl;
-    let bp = barkPattern(u, in.loc.y, in.barkp.x, in.barkp.y, in.barkp.z, in.wp);
+    // kmen (blízko osy): válcové mapování s protažením podél kmene; větve: 3D vzor
+    let cw = 1.0 - smoothstep(0.25, 0.55, rl);
+    var bp = barkPattern3(in.loc, in.barkp.x, in.barkp.y, in.barkp.z);
+    var bx = barkPattern3(in.loc + dlx, in.barkp.x, in.barkp.y, in.barkp.z).y;
+    var by = barkPattern3(in.loc + dly, in.barkp.x, in.barkp.y, in.barkp.z).y;
+    if (cw > 0.0) {
+      let bc = barkPattern(u, in.loc.y, in.barkp.x, in.barkp.y, in.barkp.z, in.wp);
+      bp = mix(bp, bc, cw);
+      bx = mix(bx, barkPattern(u + dux, in.loc.y + dvx, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y, cw);
+      by = mix(by, barkPattern(u + duy, in.loc.y + dvy, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y, cw);
+    }
     // reliéf: výška povrchu = −hloubka brázd; normála z gradientu povrchu (Mikkelsen 2020)
     let depthM = in.barkp.y * 0.35;
     let h0 = -bp.y * depthM;
-    let hx = -barkPattern(u + dux, in.loc.y + dvx, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y * depthM;
-    let hy = -barkPattern(u + duy, in.loc.y + dvy, in.barkp.x, in.barkp.y, in.barkp.z, in.wp).y * depthM;
+    let hx = -bx * depthM;
+    let hy = -by * depthM;
     let r1 = cross(dpy, n);
     let r2 = cross(n, dpx);
     let det = dot(dpx, r1);
@@ -290,9 +325,9 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     }
     let base = select(in.bark.rgb, in.bark.rgb * vec3f(1.3, 1.2, 1.05), in.mat == 3u);
     // albedo kůry ~0,15–0,35 (dřív dvojí ztmavení dávalo skoro černé kmeny); brázdy tmavší o polovinu
-    albedo = base * 1.1 * bp.x * (1.0 - 0.5 * bp.y) * (0.9 + 0.2 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
+    albedo = base * 1.1 * bp.x * (1.0 - 0.5 * bp.y) * (0.9 + 0.2 * noise2(in.lp.xz * 9.0 + in.lp.y * 4.0));
     // lišejník: skvrny na návětrné/stinné straně podle vlhkosti
-    let lich = smoothstep(0.6, 0.72, fbm3(in.wp * 2.5, 3)) * in.barkp.w * (1.0 - bp.y);
+    let lich = smoothstep(0.6, 0.72, fbm3(in.lp * 2.5, 3)) * in.barkp.w * (1.0 - bp.y);
     albedo = mix(albedo, vec3f(0.40, 0.43, 0.34), lich);
     rough = 0.9;
   }
