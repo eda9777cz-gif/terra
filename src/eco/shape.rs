@@ -850,3 +850,21 @@ pub fn instance_matrix(rot: f32, scale: f32, lean: [f32; 2]) -> Mat3 {
     let shear = Mat3::from_cols(Vec3::X, Vec3::new(lean[0], 1.0, lean[1]), Vec3::Z);
     shear * r * Mat3::from_diagonal(Vec3::splat(scale))
 }
+
+/// Prototyp trsu trávy v jednotkové velikosti (výška 1 m, poloměr trsu ~0,1 m): `blades` stébel
+/// s prohnutím a zúžením ke špičce. Shader trs zmenší podle druhu a pokryvu a ohne ve větru.
+pub fn grass_tuft(blades: u32, seed: u64) -> PlantMesh {
+    let mut rng = Rng::new(seed);
+    let mut m = PlantMesh { height: 1.0, radius: 0.15, ..Default::default() };
+    for _ in 0..blades {
+        let a = rng.f() * std::f32::consts::TAU;
+        let r = 0.08 * rng.f().sqrt();
+        let base = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
+        let lean = 0.15 + 0.45 * rng.f();
+        let dir = (Vec3::Y + Vec3::new(a.cos(), 0.0, a.sin()) * lean).normalize();
+        let up = Vec3::new(a.cos(), 0.0, a.sin()).cross(Vec3::Y).normalize_or_zero();
+        let len = 0.55 + 0.45 * rng.f();
+        m.leaf(LeafKind::Linear, base, dir, up, len, 0.012, 0.25 + 0.3 * rng.f(), 0.3, 3, MAT_LEAF, rng.f(), 0.55 + 0.45 * rng.f());
+    }
+    m
+}

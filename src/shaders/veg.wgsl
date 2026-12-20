@@ -161,3 +161,75 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   col += g.sun_e.rgb * sh * direct * a2 / (PI * dd * dd) * F * 0.25;
   return vec4f(col, length(in.wp - vu.cam.xyz));
 }
+
+// ---------------------------------------------------------------- stébla trávy kolem kamery
+// Trsy na mřížce ukotvené ve světě: blízko hustě (buňka 0,35 m do ~34 m), dál řídce (0,9 m do ~100 m).
+// Hustota = pokryv trav z eco::Vegetation::ground_map (kanál r), výška z terénu.
+const GRASS_NN: u32 = 96u;
+const GRASS_NS: f32 = 0.35;
+const GRASS_FN: u32 = 112u;
+const GRASS_FS: f32 = 0.9;
+
+@vertex
+fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+  var o: VOut;
+  let far = ii >= GRASS_NN * GRASS_NN;
+  let idx = select(ii, ii - GRASS_NN * GRASS_NN, far);
+  let n = select(GRASS_NN, GRASS_FN, far);
+  let s = select(GRASS_NS, GRASS_FS, far);
+  let ix = idx % n;
+  let iz = idx / n;
+  let cell = floor(vu.cam.xz / s) + vec2f(f32(ix), f32(iz)) - f32(n / 2u);
+  let salt = select(0.0, 91.7, far);
+  let h1 = hash12(cell * 1.37 + salt);
+  let h2 = hash12(cell * 2.11 + 13.1 + salt);
+  let h3 = hash12(cell * 0.73 + 41.9 + salt);
+  let p2 = (cell + vec2f(h1, h2)) * s;
+  let d = length(p2 - vu.cam.xz);
+  let nearR = f32(GRASS_NN / 2u) * GRASS_NS;
+  let farR = f32(GRASS_FN / 2u) * GRASS_FS;
+  // vzdálené trsy jen mimo blízký čtverec, na okrajích plynulé řídnutí
+  var keep = 1.0;
+  if (far) {
+    keep = smoothstep(nearR * 0.85, nearR, d) * (1.0 - smoothstep(farR * 0.8, farR, d));
+  } else {
+    keep = 1.0 - smoothstep(nearR * 0.85, nearR, d);
+  }
+  let gc = textureSampleLevel(groundTex, skySamp, p2 / g.world.x + 0.5, 0.0);
+  // jemná struktura trsů v rámci buňky pokryvu (shodná se šumem barvy půdy)
+  let nG = fbm2(p2 * 0.45, 4) + noise2(p2 * 6.0) * 0.14 + noise2(p2 * 23.0) * 0.07 - 0.1;
+  let tuftAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05);
+  let ground = th(p2);
+  if (h3 > tuftAmt * keep || ground < 0.3) {
+    o.clip = vec4f(4.0, 4.0, 0.5, 1.0); // mimo obraz -> trojúhelník se zahodí
+    return o;
+  }
+  let hgt = (0.16 + 0.26 * h1) * (0.65 + 0.35 * gc.r);
+  let sxz = select(1.0, 2.3, far);
+  let rot = h2 * 6.2832;
+  let cr = cos(rot);
+  let sr = sin(rot);
+  var lp = v.pos * hgt;
+  lp = vec3f((lp.x * cr - lp.z * sr) * sxz, lp.y, (lp.x * sr + lp.z * cr) * sxz);
+  let nl = octDecode(v.oct);
+  o.n = normalize(vec3f(nl.x * cr - nl.z * sr, nl.y, nl.x * sr + nl.z * cr));
+  var wp = vec3f(p2.x, ground - 0.02, p2.y) + lp;
+  // vítr: stébla se ohýbají úměrně t², vlny poryvů běží po porostu ve směru větru
+  let tl = f32(v.packed >> 24u) / 255.0;
+  let wspd = g.weather.x;
+  let wdir = vec3f(cos(g.weather.y), 0.0, sin(g.weather.y));
+  let wave = sin(dot(p2, wdir.xz) * 0.35 - g.world.z * (0.8 + 0.12 * wspd) + h1 * 0.8);
+  let bend = (0.012 * wspd + 0.02) * hgt * tl * tl * (0.6 + 0.4 * wave) * 4.0;
+  wp += wdir * bend - vec3f(0.0, bend * bend / max(hgt, 0.05) * 0.4, 0.0);
+  o.clip = vu.vp * vec4f(wp, 1.0);
+  o.wp = wp;
+  o.mat = 1u;
+  o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0 * vec2f(1.0, 0.8);
+  o.t = tl;
+  // Lepturus / Sporobolus: šedozelené, místy suché stébla
+  let dry = smoothstep(0.55, 0.9, hash12(cell * 3.3 + 7.0));
+  o.leaf = vec4f(mix(vec3f(0.06, 0.095, 0.035), vec3f(0.16, 0.14, 0.07), dry), 0.3);
+  o.bark = vec4f(0.1, 0.1, 0.1, 0.25);
+  o.lp = wp * 3.0;
+  return o;
+}

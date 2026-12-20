@@ -64,6 +64,10 @@ pub struct VegRenderer {
     _shadow_tex: wgpu::Texture,
     pub shadow_sampler: wgpu::Sampler,
     pipe: wgpu::RenderPipeline,
+    grass_pipe: wgpu::RenderPipeline,
+    grass_part: Part,
+    /// zobrazovat stébla trávy kolem kamery
+    pub grass: bool,
     shadow_pipe: wgpu::RenderPipeline,
     g2: wgpu::BindGroup,
     shadow_bg: wgpu::BindGroup,
@@ -121,10 +125,11 @@ impl VegRenderer {
                 proto_meta.push((h, c));
             }
         }
-        if verts.is_empty() {
-            verts.push(Vertex { pos: [0.0; 3], nrm: 0, packed: 0 });
-            idx.extend_from_slice(&[0, 0, 0]);
-        }
+        // trs trávy (sdílený prototyp pro všechna stébla kolem kamery)
+        let tuft = shape::grass_tuft(9, 77);
+        let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32 };
+        verts.extend_from_slice(&tuft.verts);
+        idx.extend_from_slice(&tuft.idx);
         // ------------------------------------------------ instance
         let avg = |a: (f32, f32, f32), b: (f32, f32, f32)| [(a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5];
         let mut idata: Vec<[f32; 4]> = Vec::new();
@@ -258,6 +263,28 @@ impl VegRenderer {
             multiview_mask: None,
             cache: None,
         });
+        let grass_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("trava"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_grass"), buffers: &[Some(vlayout.clone())], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_veg"),
+                targets: &[Some(wgpu::ColorTargetState { format: VEG_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         // stínový průchod: samostatný malý shader (jen poloha)
         let smod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("veg stin"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/veg_shadow.wgsl").into()) });
         let ls = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -313,6 +340,9 @@ impl VegRenderer {
             _shadow_tex: shadow_tex,
             shadow_sampler,
             pipe,
+            grass_pipe,
+            grass_part,
+            grass: true,
             shadow_pipe,
             g2,
             shadow_bg,
@@ -473,6 +503,19 @@ impl VegRenderer {
                 tris += part.index_count as u64 / 3 * *count as u64;
                 n += *count as usize;
             }
+        }
+        // stébla trávy kolem kamery
+        if self.grass && self.enabled {
+            const NN: u32 = 96;
+            const FN: u32 = 112;
+            rp.set_pipeline(&self.grass_pipe);
+            rp.set_bind_group(0, g0, &[]);
+            rp.set_bind_group(1, g1_veg, &[]);
+            rp.set_bind_group(2, &self.g2, &[]);
+            rp.set_vertex_buffer(0, self.vbuf.slice(..));
+            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            let gp = &self.grass_part;
+            rp.draw_indexed(gp.index_start..gp.index_start + gp.index_count, gp.base_vertex, 0..NN * NN + FN * FN);
         }
         self.stats = (n, tris);
         let _ = &self.inst_buf;

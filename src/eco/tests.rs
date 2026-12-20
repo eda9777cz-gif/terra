@@ -304,3 +304,18 @@ fn vypis_palmy() {
         println!("palma {:?} h {} lean {:?}", p.base, p.height, p.lean);
     }
 }
+
+#[test]
+fn wgsl_vegetace_je_validni() {
+    let src = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/scene.wgsl"), include_str!("../shaders/veg.wgsl"));
+    let module = match naga::front::wgsl::parse_str(&src) {
+        Ok(m) => m,
+        Err(e) => panic!("{}", e.emit_to_string(&src)),
+    };
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .expect("validace veg.wgsl");
+    let sh = include_str!("../shaders/veg_shadow.wgsl");
+    let m2 = naga::front::wgsl::parse_str(sh).expect("veg_shadow.wgsl");
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m2).expect("validace veg_shadow");
+}
