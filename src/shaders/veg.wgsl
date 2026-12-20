@@ -323,10 +323,23 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let fwdS = 1.0 + 2.5 * pow(max(dot(rd, L), 0.0), 6.0);
     transCol = albedo * vec3f(0.95, 1.3, 0.45) * trans * (-ndl * 0.6 + 0.4) * fwdS * 1.9 * shT;
   }
-  var amb = g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao;
+  // Nepřímé světlo (Lambert, hemisféra rozdělená na oblohu a zem):
+  //  - obloha: zakrytá korunami nad bodem (test ve stínové mapě 2 a 5 m nad bodem – je-li bod pod
+  //    povrchem listí viditelným od slunce, je nad ním koruna) – vnitřek koruny je tmavší než okraj;
+  //  - zem: světlo odražené od osluněného terénu pod bodem (albedo písku/trávy) – zespodu nasvícené
+  //    listy a kmeny, teplý odraz od písku na pláži.
+  let skyVis = 0.35 + 0.65 * (0.4 * canopyAt(in.wp + vec3f(0.0, 2.0, 0.0)) + 0.6 * canopyAt(in.wp + vec3f(0.0, 5.0, 0.0)));
+  let gy = th(in.wp.xz);
+  let gAlb = giAlbedo(in.wp.xz);
+  var gLit = g.sky_amb.rgb * 0.6 * skyVis;
+  if (g.sun_e.g > 0.0) {
+    gLit += g.sun_e.rgb * max(L.y, 0.0) * cloudShadow(in.wp) * vegShadow(vec3f(in.wp.x, gy + 0.1, in.wp.z));
+  }
+  let groundE = gAlb * gLit * smoothstep(12.0, 0.0, in.wp.y - gy);
+  var amb = (g.sky_amb.rgb * skyVis * (0.5 + 0.5 * n.y) + groundE * (0.5 - 0.5 * n.y)) * ao;
   if (leaf) {
     // list propouští i světlo oblohy z druhé strany (spodní listy proti obloze nejsou černé)
-    amb += g.sky_amb.rgb * (0.5 - 0.5 * n.y) * ao * (0.2 + trans * 0.5) * vec3f(0.9, 1.05, 0.7);
+    amb += (g.sky_amb.rgb * skyVis + groundE) * (0.5 - 0.5 * n.y) * ao * (0.2 + trans * 0.5) * vec3f(0.9, 1.05, 0.7);
   }
   var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + amb) + g.sun_e.rgb * transCol / PI;
   // lesk voskové vrstvy (GGX)

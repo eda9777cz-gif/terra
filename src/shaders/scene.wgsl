@@ -900,7 +900,11 @@ fn shadeBoulder(p: vec3f, rd: vec3f, i: u32) -> vec3f {
   }
   // okluze: spáry a pukliny, spodní strana u písku
   let ao = clamp(0.35 + 0.65 * (0.5 + 0.5 * n.y), 0.0, 1.0) * (1.0 - 0.5 * smoothstep(0.6, 0.0, p.y - th(p.xz)));
-  var col = albedo / PI * (g.sun_e.rgb * sh * ndl + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao);
+  // nepřímé světlo trasované z balvanu (odraz od písku, zakrytí oblohy terénem a korunami)
+  var ambB = g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao;
+  let cdB = length(p - g.cam_pos.xyz);
+  if (cdB < 120.0) { ambB = mix(giIrradiance(p + n * 0.05, n, 2) * (0.5 + 0.5 * ao), ambB, smoothstep(80.0, 120.0, cdB)); }
+  var col = albedo / PI * (g.sun_e.rgb * sh * ndl + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + ambB);
   // lesk (suchý drsný, mokrý vodní film)
   let rough = mix(0.75, 0.12, wet);
   let h = normalize(L - rd);

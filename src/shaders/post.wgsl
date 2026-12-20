@@ -59,8 +59,10 @@ fn agx(c: vec3f) -> vec3f {
   v = (v - minEv) / (maxEv - minEv);
   v = agxContrast(v);
   // jemný „look“: o něco víc sytosti ve středních tónech (jako fotoaparát)
+  // „look“ (ASC CDL jako AgX Punchy, zmírněný): kontrast mocninou, sytost
+  v = pow(max(v, vec3f(0.0)), vec3f(1.18));
   let lum = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-  v = lum + (v - lum) * 1.12;
+  v = lum + (v - lum) * 1.18;
   v = mi * v;
   // výstup je v kódování displeje (~gama 2,2); cíl je sRGB textura, proto zpět do lineárního
   return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
@@ -182,7 +184,7 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let key = 0.2 * (1.03 - 2.0 / (2.0 + log(La + 1.0) / log(10.0))) / 0.66;
   var x = c * (key / La);
   // AgX má střední šedou 0,18 výš než ACES -> o něco nižší expozice
-  var o = agx(x * 0.9);
+  var o = agx(x * 1.15);
 
   // jemná vinětace a zaměřovací bod
   let d = in.uv - 0.5;
