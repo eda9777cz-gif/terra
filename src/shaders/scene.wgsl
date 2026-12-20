@@ -1334,15 +1334,15 @@ fn giIrradiance(p: vec3f, n: vec3f, nrays: i32) -> vec3f {
     var t = 0.15;
     var hit = false;
     var trans = 1.0;
-    for (var i = 0; i < 18; i++) {
+    for (var i = 0; i < 12; i++) {
       let q = p + d * t;
       if (q.y > TERRAIN_TOP) { break; }
       let h = q.y - th(q.xz);
       if (h < 0.0) { hit = true; break; }
       // koruny stromů: pod povrchem listí (viditelným od Slunce) a nad zemí
       if (h > 1.2 && (i & 3) == 1 && trans > 0.2) { trans *= mix(0.35, 1.0, canopyAt(q)); }
-      t += max(h * 0.6, 0.2 + t * 0.18);
-      if (t > 60.0) { break; }
+      t += max(h * 0.6, 0.25 + t * 0.3);
+      if (t > 50.0) { break; }
     }
     if (hit) {
       let q = p + d * t;
@@ -1515,10 +1515,10 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   }
   let bounce = g.sun_e.rgb * 0.06 * max(n.y, 0.0) * vec3f(0.8, 0.7, 0.55) * (1.0 - g.sky_amb.w * 0.5);
   var amb = (ambE * (0.55 + 0.45 * n.y) + bounce) * ao;
-  if (!under && camdN < 400.0) {
-    // trasované GI zblízka, do dálky plynulý přechod na odhad
-    let gi = giIrradiance(p + n * 0.04, n, select(3, 5, camdN < 60.0)) * clamp(0.6 + ao * 0.4, 0.0, 1.0);
-    amb = mix(gi, amb, smoothstep(250.0, 400.0, camdN));
+  if (!under && camdN < 160.0) {
+    // trasované GI zblízka (2 paprsky, TAA zprůměruje), do dálky plynulý přechod na odhad
+    let gi = giIrradiance(p + n * 0.04, n, 2) * clamp(0.6 + ao * 0.4, 0.0, 1.0);
+    amb = mix(gi, amb, smoothstep(100.0, 160.0, camdN));
   }
   var col = albedo / PI * (sunE * ndl + moonE + amb);
   // lesk mokrého písku a kamene (GGX, F0 = 0.02 vodní film)

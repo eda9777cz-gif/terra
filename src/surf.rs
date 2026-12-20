@@ -410,7 +410,12 @@ impl Surf {
             let hh = self.h[i];
             let boulder = self.b0[i] - self.tb[i] > 0.05;
             // v půdorysu balvanu: hladina aspoň na úrovni moře (jinak by v ní u balvanu vznikla „díra“)
-            let r = if boulder { ((hh + self.b0[i]).max(0.0) - self.tb[i]).max(0.0) } else { hh };
+            let r = if boulder {
+                let level = if hh > 0.025 { hh + self.b0[i] } else { 0.0 };
+                (level - self.tb[i]).max(0.0)
+            } else {
+                hh
+            };
             self.gpu[i] = [r, self.foam[i], self.wet[i], (self.sed[i] * 400.0).min(1.0)];
         }
     }

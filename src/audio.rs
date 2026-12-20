@@ -182,7 +182,7 @@ impl Synth {
             rng: Rng(0x9E3779B9),
             voices: [Voice::default(); 24],
             bubbles: [Bubble::default(); 64],
-            p: Params { master: 1.0, wash_cutoff: 8000.0, ..Default::default() },
+            p: Params { master: 0.2, wash_cutoff: 8000.0, ..Default::default() },
             wash_s: 0.0,
             wash_f: [Svf::default(); 2],
             wash_lp: [Lp::default(); 2],
@@ -530,7 +530,7 @@ pub fn start() -> Option<(cpal::Stream, Shared)> {
     let host = cpal::default_host();
     let dev = host.default_output_device()?;
     let cfg = dev.default_output_config().ok()?;
-    let shared: Shared = Arc::new(Mutex::new(Params { master: 1.0, ..Default::default() }));
+    let shared: Shared = Arc::new(Mutex::new(Params { master: 0.2, ..Default::default() }));
     let sh = shared.clone();
     let channels = cfg.channels() as usize;
     let config: cpal::StreamConfig = cfg.clone().into();

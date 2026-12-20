@@ -354,6 +354,9 @@ struct App {
     audio: Option<(cpal::Stream, audio::Shared)>,
     listener: audio::Listener,
     felling: felling::Felling,
+    /// hlasitost 0..1 (M ztlumit, - a = upravit)
+    volume: f32,
+    muted: bool,
 }
 
 impl App {
@@ -412,6 +415,9 @@ impl App {
                 KeyCode::Digit3 => self.world.weather_target = 2,
                 KeyCode::Digit4 => self.world.weather_target = 3,
                 KeyCode::KeyR => self.auto_res = !self.auto_res,
+                KeyCode::KeyM => self.muted = !self.muted,
+                KeyCode::Minus => self.volume = (self.volume - 0.05).max(0.0),
+                KeyCode::Equal => self.volume = (self.volume + 0.05).min(1.0),
                 KeyCode::KeyG => {
                     if let Some(g) = &mut self.gfx {
                         g.renderer.veg.enabled = !g.renderer.veg.enabled;
@@ -511,6 +517,7 @@ impl App {
                 let near = self.world.obstacles.trunks.iter().filter(|t| (t.base.x - pos.x).hypot(t.base.z - pos.z) < 15.0).count();
                 let leaves = (near as f32 / 6.0).min(1.0);
                 if let Ok(mut p) = sh.lock() {
+                    p.master = if self.muted { 0.0 } else { self.volume };
                     let w = &self.world.weather;
                     self.listener.step(&self.world.terrain, pos, right, self.time_s, step, w.wave_amp, w.wind, leaves, &mut p);
                 }
@@ -571,7 +578,7 @@ impl App {
                 } else {
                     let sc = &mut g.renderer.internal_scale;
                     if gpu > 15.0 {
-                        *sc = (*sc - 0.05).max(0.4);
+                        *sc = (*sc - 0.05).max(0.55); // pod ~55 % jsou hrany listů zubaté
                     } else if gpu < 11.5 && *sc < self.max_scale {
                         *sc = (*sc + 0.05).min(self.max_scale);
                     } else if gpu < 11.5 && *ls < 1.0 {
@@ -744,7 +751,7 @@ fn main() {
         return;
     }
     println!("Terra F0 - ovladani: WASD pohyb, Shift beh, Mezernik skok/plavani nahoru, C/Ctrl dolu,");
-    println!("  E zvednout kamen, leve tlacitko (drzet = sila) hodit / u kmene sekat, F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
+    println!("  E zvednout kamen, leve tlacitko (drzet = sila) hodit / u kmene sekat, F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, M ztlumit zvuk, -/= hlasitost, Esc uvolnit mys");
     let world = World::new(args.seed, args.tod, args.weather);
     let (pos, yaw) = spawn_point(&world);
     let el = EventLoop::new().unwrap();
@@ -768,6 +775,8 @@ fn main() {
         audio: audio::start(),
         listener: audio::Listener::new(),
         felling: felling::Felling::default(),
+        volume: 0.2,
+        muted: false,
     };
     el.run_app(&mut app).unwrap();
 }

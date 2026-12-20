@@ -221,8 +221,9 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     albedo = mix(albedo, albedo * vec3f(1.15, 1.05, 0.6), margin * 0.35 + (1.0 - in.t) * 0.1);
     // drobné skvrny, okusy a nekrózy (podle listu, ne podle světa)
     let lh = hash12(floor(in.lp.xz * 7.0) + floor(in.lp.y * 7.0));
-    let spot = smoothstep(0.72, 0.8, noise2(vec2f(in.across * 6.0, in.t * 14.0) + lh * 37.0)) * step(0.7, lh);
-    albedo = mix(albedo, vec3f(0.22, 0.17, 0.06), spot * 0.7);
+    // drobné tečky (ne velké „nálepky“): jen část listů, měkké okraje, nízký kontrast
+    let spot = smoothstep(0.78, 0.9, noise2(vec2f(in.across * 14.0, in.t * 30.0) + lh * 37.0)) * step(0.85, lh);
+    albedo = mix(albedo, albedo * vec3f(0.75, 0.62, 0.35), spot * 0.5);
     let yellow = smoothstep(0.86, 0.97, lh) * smoothstep(0.3, 1.0, in.t + ax * 0.3);
     albedo = mix(albedo, vec3f(0.42, 0.33, 0.06), yellow * 0.55);
     albedo *= 0.92 + 0.16 * noise2(vec2f(in.across * 40.0, in.t * 90.0) + lh * 11.0); // mezofyl
@@ -316,7 +317,11 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   if (leaf) {
     transCol = albedo * vec3f(1.1, 1.25, 0.55) * trans * max(-ndl, 0.0) * 1.6;
   }
-  let amb = g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao;
+  var amb = g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao;
+  if (leaf) {
+    // list propouští i světlo oblohy z druhé strany (spodní listy proti obloze nejsou černé)
+    amb += g.sky_amb.rgb * (0.5 - 0.5 * n.y) * ao * (0.2 + trans * 0.5) * vec3f(0.9, 1.05, 0.7);
+  }
   var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + amb) + g.sun_e.rgb * sh * transCol / PI;
   // lesk voskové vrstvy (GGX)
   let h = normalize(L - rd);

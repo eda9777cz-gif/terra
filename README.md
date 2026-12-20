@@ -40,6 +40,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | [ a ] | maximální interní rozlišení (výchozí 67 % + TAA) |
 | R | zapnout/vypnout dynamické rozlišení (výchozí zapnuto) |
 | Esc | uvolnit myš (klik ji zase zachytí) |
+| M, - a = | ztlumit zvuk, hlasitost dolů / nahoru (výchozí 20 %) |
 | G | zapnout/vypnout vegetaci (stromy, keře – pro srovnání výkonu) |
 | V | ladicí náhled rozmístění stromů a keřů (hrubé SDF tvary, ne finální vzhled) |
 | F11 | přepnout okno přes celou obrazovku / okno (výchozí: celá obrazovka bez rámečku) |
