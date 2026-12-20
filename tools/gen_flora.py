@@ -440,7 +440,7 @@ sp("scaevola_taccada", "Scaevola taccada", "scévola", "Beach naupaka", "Goodeni
          "appearance.fruit_rgb": R(0.85, 0.85, 0.82), "habitat.min_rel_light": 0.4},
    est={"habitat.salt_spray": 0.95, "habitat.soil_salinity_max_ppt": 15.0, "habitat.wind_tolerance": 0.9, "habitat.substrates": ["Sand", "CoralRubble", "Rock"],
         "habitat.elevation_m": (0.6, 8.0), "habitat.tide_dist_m": (2.0, 60.0), "form.leaf.kind": "Succulent", "form.leaf.length_m": (0.1, 0.22),
-        "form.leaf.width_m": (0.05, 0.09), "form.crown_radius_m": (1.5, 4.0), "appearance.leaf_rgb": (R(0.08, 0.16, 0.04), R(0.14, 0.24, 0.07)),
+        "form.leaf.width_m": (0.05, 0.09), "form.crown_radius_m": (1.5, 4.0), "appearance.leaf_rgb": (R(0.13, 0.28, 0.03), R(0.2, 0.38, 0.05)),
         "appearance.leaf_gloss": 0.55, "appearance.flower_rgb": R(0.85, 0.82, 0.78), "distribution.density_per_100m2": 5.0,
         "distribution.min_spacing_m": 2.0, "mechanics.wood_density_kg_m3": 400.0, "distribution.cluster_prob": 0.7},
    reason={"mechanics.wood_density_kg_m3": "zdroj: stonky dužnaté, měkké, s dření – nízká hustota odhadem"},
