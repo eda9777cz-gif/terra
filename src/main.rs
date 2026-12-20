@@ -179,6 +179,8 @@ fn headless(args: &Args) {
         t0.elapsed().as_secs_f32(),
         r.gpu_ms
     );
+    let p = r.pass_ms;
+    println!("  ocean {:.1} | obloha {:.1} | scena {:.1} | TAA {:.1} | vystup {:.1} ms", p[0], p[1], p[2], p[3], p[4]);
 }
 
 struct Gfx {
@@ -204,6 +206,7 @@ struct App {
     /// dynamické rozlišení řízené časem GPU (cíl: snímek pod 15 ms)
     auto_res: bool,
     max_scale: f32,
+    log_t: f32,
 }
 
 impl App {
@@ -291,6 +294,17 @@ impl App {
                 } else if g.renderer.gpu_ms < 11.5 && *sc < self.max_scale {
                     *sc = (*sc + 0.05).min(self.max_scale);
                 }
+            }
+            self.log_t += self.fps_t;
+            if self.log_t > 3.0 && g.renderer.gpu_ms > 0.0 {
+                let p = g.renderer.pass_ms;
+                log::info!(
+                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
+                    g.renderer.gpu_ms, p[0], p[1], p[2], p[3], p[4],
+                    (g.config.width as f32 * g.renderer.internal_scale) as u32,
+                    (g.config.height as f32 * g.renderer.internal_scale) as u32
+                );
+                self.log_t = 0.0;
             }
             let s = &self.world.sky;
             let h = s.time_of_day as u32;
@@ -435,6 +449,7 @@ fn main() {
         fast_time: false,
         auto_res: true,
         max_scale: 0.67,
+        log_t: 0.0,
     };
     el.run_app(&mut app).unwrap();
 }

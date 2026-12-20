@@ -69,6 +69,10 @@ pub struct Renderer {
     ocean: crate::ocean::Ocean,
     /// čas GPU posledního změřeného snímku (ms), 0 = nedostupné
     pub gpu_ms: f32,
+    /// časy průchodů (ms): oceán, obloha, scéna, TAA, výstup
+    pub pass_ms: [f32; 5],
+    sky_measured: bool,
+    sky_measured_prev: bool,
     targets: Option<Targets>,
     pub internal_scale: f32,
     frame: u32,
@@ -262,16 +266,16 @@ impl Renderer {
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             Some(GpuTimer {
-                qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("cas"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+                qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("cas"), ty: wgpu::QueryType::Timestamp, count: 10 }),
                 resolve: device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 16,
+                    size: 80,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
                 read: device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 16,
+                    size: 80,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 }),
@@ -302,6 +306,9 @@ impl Renderer {
             timer,
             ocean,
             gpu_ms: 0.0,
+            pass_ms: [0.0; 5],
+            sky_measured: false,
+            sky_measured_prev: false,
             targets: None,
             internal_scale: 0.67,
             frame: 0,
@@ -458,33 +465,48 @@ impl Renderer {
             rp.set_bind_group(0, bg, &[]);
             rp.draw(0..3, 0..1);
         };
-        let ts_begin = timing.map(|tm| wgpu::RenderPassTimestampWrites {
-            query_set: &tm.qs,
-            beginning_of_pass_write_index: Some(0),
-            end_of_pass_write_index: None,
-        });
-        let ts_end = timing.map(|tm| wgpu::RenderPassTimestampWrites {
-            query_set: &tm.qs,
-            beginning_of_pass_write_index: None,
-            end_of_pass_write_index: Some(1),
-        });
-        self.ocean.encode(&self.queue, &mut enc, time_s, wth.wind, wth.wind_dir);
-        pass(&mut enc, &self.sky_view, &self.sky_pipe, &self.sky_bg, ts_begin);
-        pass(&mut enc, &t.hdr_view, &self.scene_pipe, &self.scene_bg, None);
-        pass(&mut enc, &t.hist_view[cur], &self.taa_pipe, &t.taa_bg[cur], None);
+        // indexy: oceán 0-1, obloha 2-3, scéna 4-5, TAA 6-7, výstup 8-9
+        let ts = |i: u32| {
+            timing.map(|tm| wgpu::RenderPassTimestampWrites {
+                query_set: &tm.qs,
+                beginning_of_pass_write_index: Some(i),
+                end_of_pass_write_index: Some(i + 1),
+            })
+        };
+        self.ocean.encode(
+            &self.queue,
+            &mut enc,
+            time_s,
+            wth.wind,
+            wth.wind_dir,
+            timing.map(|tm| wgpu::ComputePassTimestampWrites {
+                query_set: &tm.qs,
+                beginning_of_pass_write_index: Some(0),
+                end_of_pass_write_index: Some(1),
+            }),
+        );
+        // obloha se mění pomalu: LUT stačí přepočítat každý 8. snímek (a po resetu)
+        let sky_now = self.reset || self.frame % 8 == 0;
+        if sky_now {
+            pass(&mut enc, &self.sky_view, &self.sky_pipe, &self.sky_bg, ts(2));
+        }
+        self.sky_measured = sky_now && timing.is_some();
+        pass(&mut enc, &t.hdr_view, &self.scene_pipe, &self.scene_bg, ts(4));
+        pass(&mut enc, &t.hist_view[cur], &self.taa_pipe, &t.taa_bg[cur], ts(6));
         {
             let mut cp = enc.begin_compute_pass(&Default::default());
             cp.set_pipeline(&self.eye_pipe);
             cp.set_bind_group(0, &t.eye_bg[cur], &[]);
             cp.dispatch_workgroups(1, 1, 1);
         }
-        pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts_end);
+        pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts(8));
         if let Some(tm) = timing {
-            enc.resolve_query_set(&tm.qs, 0..2, &tm.resolve, 0);
-            enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 16);
+            enc.resolve_query_set(&tm.qs, 0..10, &tm.resolve, 0);
+            enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 80);
         }
         self.queue.submit([enc.finish()]);
         if let Some(tm) = timing {
+            self.sky_measured_prev = self.sky_measured;
             tm.state.store(1, Ordering::Release);
             let st = tm.state.clone();
             tm.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -496,13 +518,22 @@ impl Renderer {
             if tm.state.load(Ordering::Acquire) == 2 {
                 if let Ok(v) = tm.read.slice(..).get_mapped_range() {
                     let ts: &[u64] = bytemuck::cast_slice(&v);
-                    let ms = ts[1].saturating_sub(ts[0]) as f32 * tm.period_ns / 1.0e6;
+                    let ms = ts[9].saturating_sub(ts[0]) as f32 * tm.period_ns / 1.0e6;
                     if ms > 0.0 && ms < 1000.0 {
-                        self.gpu_ms = if self.gpu_ms > 0.0 { self.gpu_ms * 0.9 + ms * 0.1 } else { ms };
+                        let k = if self.gpu_ms > 0.0 { 0.1 } else { 1.0 };
+                        self.gpu_ms += (ms - self.gpu_ms) * k;
+                        for i in 0..5 {
+                            if i == 1 && !self.sky_measured_prev {
+                                continue;
+                            }
+                            let p = ts[2 * i + 1].saturating_sub(ts[2 * i]) as f32 * tm.period_ns / 1.0e6;
+                            self.pass_ms[i] += (p - self.pass_ms[i]) * k;
+                        }
                     }
                 }
                 tm.read.unmap();
                 tm.state.store(0, Ordering::Release);
+                self.sky_measured_prev = false;
             }
         }
         let _ = (&self.terrain_view, &self.sky_view);

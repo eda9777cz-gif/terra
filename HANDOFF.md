@@ -46,7 +46,8 @@ bez objektů, zvuku a interakcí).
 Brána F0: ostrov v 1080p na stabilních 60 fps na RTX 3060. Postup:
 
 1. Spusť projekt a změř výkon na cílovém HW (požádej mě o „GPU … ms“ z titulku okna, pokud nemůžeš
-   spustit sám). Rozšiř měření z celého snímku na jednotlivé průchody (scéna, TAA, oko, výstup).
+   spustit sám). Časy jednotlivých průchodů se vypisují do konzole každé 3 s; podle nich optimalizuj
+   nejdražší průchod (na softwarovém rendereru je to scéna, ~75 % času).
 2. Dodělej zbytek F0 podle návrhu:
    - Oceán: druhá a třetí kaskáda, horizontální posun (choppy waves), pěna z Jacobiánu.
    - Zbývající atmosférické LUT (Hillaire 2020: transmitance, multiple scattering, aerial perspective;

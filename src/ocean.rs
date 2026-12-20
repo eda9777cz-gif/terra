@@ -205,7 +205,15 @@ impl Ocean {
     }
 
     /// Zakóduje vývoj oceánu pro čas `time`; spektrum se přegeneruje při změně větru.
-    pub fn encode(&mut self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, time: f32, wind: f32, wind_dir: f32) {
+    pub fn encode(
+        &mut self,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        time: f32,
+        wind: f32,
+        wind_dir: f32,
+        ts: Option<wgpu::ComputePassTimestampWrites>,
+    ) {
         if (wind - self.last_wind.0).abs() > 0.4 || (wind_dir - self.last_wind.1).abs() > 0.05 {
             let data = initial_spectrum(wind, wind_dir, 1234);
             queue.write_buffer(&self.h0, 0, bytemuck::cast_slice(&data));
@@ -213,7 +221,7 @@ impl Ocean {
         }
         let pr = OceanParams { time, n: N, p: 1, dir: 0, size: PATCH, pad: [0.0; 3] };
         queue.write_buffer(&self.params[0], 0, bytemuck::bytes_of(&pr));
-        let mut cp = enc.begin_compute_pass(&Default::default());
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("ocean"), timestamp_writes: ts });
         cp.set_pipeline(&self.spectrum_pipe);
         cp.set_bind_group(0, &self.spectrum_bg, &[]);
         cp.dispatch_workgroups(N / 16, N / 16, 1);

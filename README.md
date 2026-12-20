@@ -40,6 +40,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | Esc | uvolnit myš (klik ji zase zachytí) |
 
 V titulku okna je FPS, čas snímku, **skutečný čas GPU** (timestamp queries), denní doba, počasí a interní rozlišení.
+Každé 3 s se do konzole vypíšou časy jednotlivých průchodů GPU (oceán, obloha, scéna, TAA, výstup).
 Dynamické rozlišení snižuje interní rozlišení, když GPU snímek přesáhne 15 ms, a zvyšuje ho pod 11,5 ms.
 
 ### Snímek bez okna (testy, CI)
@@ -68,7 +69,7 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
   pohled pod hladinou.
 - **Terén**: měkké stíny ze slunce (trasování výškového pole), AO z výškové mapy, mokrý tmavý a lesklý
   písek u vody (GGX), vlnky v písku, skála s lišejníkem, tráva ve vnitrozemí.
-- **Měření GPU a dynamické rozlišení**: timestamp queries kolem celého snímku, řízení interního rozlišení podle času GPU.
+- **Měření GPU a dynamické rozlišení**: timestamp queries po průchodech, sky-view LUT se přepočítává každý 8. snímek, řízení interního rozlišení podle času GPU.
 - **TAA** s Haltonovým jitterem a reprojekcí (antialiasing + odšumění mraků).
 - **Oko**: adaptace na jas (rychlá na světlo, pomalejší do tmy), velikost zornice (Moon-Spencer),
   jednoduchý glare kolem jasných zdrojů, mezopické/skotopické vidění (Purkyňův posun, ztráta barev).
