@@ -10,6 +10,7 @@ mod obstacles;
 mod fauna;
 mod sand;
 mod sandgpu;
+mod simtimer;
 mod surf;
 mod watergpu;
 mod body;
@@ -612,8 +613,9 @@ impl App {
             if self.log_t > 3.0 && g.renderer.gpu_ms > 0.0 {
                 let p = g.renderer.pass_ms;
                 log::info!(
-                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | vegetace {:.2} ({} rostlin, {:.1} M troj., LOD {:.0} %) | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
+                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | vegetace {:.2} ({} rostlin, {:.1} M troj., LOD {:.0} %) | scena {:.2} | TAA {:.2} | vystup {:.2} | voda {:.2} | pisek {:.2} | interni {}x{}",
                     g.renderer.gpu_ms, p[0], p[1], p[5], g.renderer.veg.stats.0, g.renderer.veg.stats.1 as f32 / 1.0e6, g.renderer.veg.lod_scale * 100.0, p[2], p[3], p[4],
+                    g.renderer.water_gpu.timer.as_ref().map_or(0.0, |t| t.ms), g.renderer.sand_gpu.timer.as_ref().map_or(0.0, |t| t.ms),
                     (g.config.width as f32 * g.renderer.internal_scale) as u32,
                     (g.config.height as f32 * g.renderer.internal_scale) as u32
                 );

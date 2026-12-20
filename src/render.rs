@@ -555,7 +555,10 @@ impl Renderer {
         let bed_out_view = bed_out.create_view(&Default::default());
         let sand_gpu = crate::sandgpu::SandGpu::new(&device, &terrain_view, &surf_view, &bed_out_view);
         // voda u hráče: mělká voda na GPU (src/watergpu.rs)
-        let water_gpu = crate::watergpu::WaterGpu::new(&device, &sand_gpu.view_a, &surf_view, &bed_out_view);
+        let mut water_gpu = crate::watergpu::WaterGpu::new(&device, &sand_gpu.view_a, &surf_view, &bed_out_view);
+        let mut sand_gpu = sand_gpu;
+        sand_gpu.timer = crate::simtimer::SimTimer::new(&device, &queue);
+        water_gpu.timer = crate::simtimer::SimTimer::new(&device, &queue);
         let sand_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pisek u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
@@ -849,7 +852,7 @@ impl Renderer {
 
     /// krok fyzikální simulace písku na GPU a okno písku pro scénu
     #[allow(clippy::too_many_arguments)]
-    pub fn step_sand(&self, sand: &mut crate::sand::Sand, surf: &crate::surf::Surf, terrain: &crate::gen::Terrain, w: &crate::world::Weather, sun_y: f32, dt: f32) {
+    pub fn step_sand(&mut self, sand: &mut crate::sand::Sand, surf: &crate::surf::Surf, terrain: &crate::gen::Terrain, w: &crate::world::Weather, sun_y: f32, dt: f32) {
         self.queue.write_buffer(&self.sand_u, 0, bytemuck::bytes_of(&sand.uniform()));
         let sun = (sun_y.max(0.0) * (1.0 - w.cloud * 0.7)).min(1.0);
         self.sand_gpu.step(&self.device, &self.queue, sand, surf, terrain.size, terrain.n as f32, dt, w.wind_dir, w.wind, w.wetness, sun);

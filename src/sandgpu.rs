@@ -16,6 +16,7 @@ struct SimU {
 }
 
 pub struct SandGpu {
+    pub timer: Option<crate::simtimer::SimTimer>,
     _a: wgpu::Texture,
     _b: wgpu::Texture,
     pub view_a: wgpu::TextureView,
@@ -116,13 +117,13 @@ impl SandGpu {
             })
         };
         let bg = [mkbg(0, &view_a, &view_b), mkbg(1, &view_b, &view_a), mkbg(2, &view_a, &view_b), mkbg(3, &view_b, &view_a)];
-        SandGpu { _a: a, _b: b, view_a, stamp_buf, ubuf, stamp_pipe, relax_pipe, bg }
+        SandGpu { timer: None, _a: a, _b: b, view_a, stamp_buf, ubuf, stamp_pipe, relax_pipe, bg }
     }
 
     /// Jeden krok simulace (odešle vlastní příkazy).
     #[allow(clippy::too_many_arguments)]
     pub fn step(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         sand: &mut Sand,
@@ -169,7 +170,8 @@ impl SandGpu {
         }
         let mut enc = device.create_command_encoder(&Default::default());
         {
-            let mut cp = enc.begin_compute_pass(&Default::default());
+            let tw = self.timer.as_mut().and_then(|t| t.writes());
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: tw });
             let g = (N as u32).div_ceil(8);
             for k in 0..4 {
                 cp.set_pipeline(if k == 0 { &self.stamp_pipe } else { &self.relax_pipe });
@@ -177,7 +179,13 @@ impl SandGpu {
                 cp.dispatch_workgroups(g, g, 1);
             }
         }
+        if let Some(t) = &self.timer {
+            t.resolve(&mut enc);
+        }
         queue.submit([enc.finish()]);
+        if let Some(t) = self.timer.as_mut() {
+            t.submitted();
+        }
     }
 
     /// ladění: přečte stav (min, max výšky, průměrná vlhkost)

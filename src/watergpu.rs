@@ -12,6 +12,7 @@ struct WU {
 }
 
 pub struct WaterGpu {
+    pub timer: Option<crate::simtimer::SimTimer>,
     _s: [wgpu::Texture; 2],
     _a: [wgpu::Texture; 2],
     bed_tex: wgpu::Texture,
@@ -101,7 +102,7 @@ impl WaterGpu {
                 }));
             }
         }
-        WaterGpu { prepare: pipe("prepare"), momentum: pipe("momentum"), continuity: pipe("continuity"), finish: pipe("finish"), _s: s, _a: a, bed_tex, ubuf, bg, cur: 0 }
+        WaterGpu { timer: None, prepare: pipe("prepare"), momentum: pipe("momentum"), continuity: pipe("continuity"), finish: pipe("finish"), _s: s, _a: a, bed_tex, ubuf, bg, cur: 0 }
     }
 
     /// Krok simulace: `t` = čas vizuálu (fáze vln), `amp` = amplituda vln, okno písku pro dno.
@@ -135,7 +136,8 @@ impl WaterGpu {
         let g = (M as u32).div_ceil(8);
         let mut enc = device.create_command_encoder(&Default::default());
         {
-            let mut cp = enc.begin_compute_pass(&Default::default());
+            let tw = self.timer.as_mut().and_then(|t| t.writes());
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: tw });
             let (c, o2) = (self.cur, 1 - self.cur);
             cp.set_pipeline(&self.prepare);
             cp.set_bind_group(0, &self.bg[c * 2], &[]);
@@ -153,6 +155,12 @@ impl WaterGpu {
             cp.dispatch_workgroups(g, g, 1);
             self.cur = o2;
         }
+        if let Some(t) = &self.timer {
+            t.resolve(&mut enc);
+        }
         queue.submit([enc.finish()]);
+        if let Some(t) = self.timer.as_mut() {
+            t.submitted();
+        }
     }
 }
