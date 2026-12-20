@@ -34,7 +34,18 @@ struct VOut {
   @location(7) lp: vec3f,
   @location(8) loc: vec3f,
   @location(9) @interpolate(flat) barkp: vec4f,
+  @location(10) across: f32,
 };
+
+// variace, okluze, poloha napříč listem: u listů (mat 1, 2) variace a okluze po 4 bitech
+fn decodeVA(packed: u32) -> vec3f {
+  let mat = packed & 255u;
+  if (mat == 1u || mat == 2u) {
+    let b = (packed >> 8u) & 255u;
+    return vec3f(f32(b >> 4u) / 15.0, f32(b & 15u) / 15.0, f32((packed >> 16u) & 255u) / 255.0);
+  }
+  return vec3f(f32((packed >> 8u) & 255u) / 255.0, f32((packed >> 16u) & 255u) / 255.0, 0.5);
+}
 
 @vertex
 fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
@@ -72,7 +83,9 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.clip = vu.vp * vec4f(wp, 1.0);
   o.wp = wp;
   o.mat = v.packed & 255u;
-  o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
+  let va = decodeVA(v.packed);
+  o.var_ao = va.xy;
+  o.across = va.z;
   o.t = f32(v.packed >> 24u) / 255.0;
   o.leaf = vinst[i * 7u + 3u];
   o.bark = vinst[i * 7u + 4u];
@@ -152,15 +165,29 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   var rough = 0.8;
   var spec = 0.04;
   if (in.mat == 1u) {
-    // list: barva druhu, mladé listy světlejší a žlutější, starší tmavší; špičky někdy žloutnou
+    // list: barva druhu, mladé listy světlejší a žlutější, starší tmavší
     let v = in.var_ao.x;
-    albedo = in.leaf.rgb * mix(0.65, 1.35, v) * mix(vec3f(1.0), vec3f(1.15, 1.12, 0.6), v * v * 0.5);
-    let yellow = smoothstep(0.82, 0.95, hash12(floor(in.lp.xz * 3.0))) * smoothstep(0.4, 1.0, in.t);
-    albedo = mix(albedo, vec3f(0.35, 0.27, 0.05), yellow * 0.6);
-    // žilnatina a jemná struktura čepele
-    albedo *= 0.85 + 0.3 * noise2(in.lp.xz * 60.0 + in.t * 13.0);
-    trans = in.leaf.w;
-    rough = mix(0.6, 0.25, in.bark.w);
+    albedo = in.leaf.rgb * mix(0.7, 1.3, v) * mix(vec3f(1.0), vec3f(1.12, 1.1, 0.65), v * v * 0.5);
+    // textura čepele v souřadnicích listu: x napříč (−1..1), t podél (0 báze .. 1 špička)
+    let x = (in.across - 0.5) * 2.0;
+    let ax = abs(x);
+    let rib = 1.0 - smoothstep(0.0, 0.07, ax);                          // střední žebro
+    let ph = in.t * 8.0 - ax * 2.4;                                      // zpeřená žilnatina
+    let veinl = 1.0 - smoothstep(0.0, 0.11, abs(fract(ph) - 0.5));
+    let veins = max(rib, veinl * smoothstep(0.08, 0.3, ax) * (1.0 - smoothstep(0.8, 0.97, ax)));
+    let margin = smoothstep(0.8, 1.0, ax);
+    albedo *= 1.0 + 0.28 * rib + 0.12 * veins;                          // žilky světlejší na líci
+    albedo = mix(albedo, albedo * vec3f(1.15, 1.05, 0.6), margin * 0.35 + (1.0 - in.t) * 0.1);
+    // drobné skvrny, okusy a nekrózy (podle listu, ne podle světa)
+    let lh = hash12(floor(in.lp.xz * 7.0) + floor(in.lp.y * 7.0));
+    let spot = smoothstep(0.72, 0.8, noise2(vec2f(in.across * 6.0, in.t * 14.0) + lh * 37.0)) * step(0.7, lh);
+    albedo = mix(albedo, vec3f(0.22, 0.17, 0.06), spot * 0.7);
+    let yellow = smoothstep(0.86, 0.97, lh) * smoothstep(0.3, 1.0, in.t + ax * 0.3);
+    albedo = mix(albedo, vec3f(0.42, 0.33, 0.06), yellow * 0.55);
+    albedo *= 0.92 + 0.16 * noise2(vec2f(in.across * 40.0, in.t * 90.0) + lh * 11.0); // mezofyl
+    // prosvícení: žilky a žebro propouštějí méně světla (tmavé čáry proti slunci)
+    trans = in.leaf.w * (1.0 - 0.55 * veins);
+    rough = mix(0.55, 0.22, in.bark.w) + 0.15 * margin;
     spec = 0.03 + 0.05 * in.bark.w;
   } else if (in.mat == 7u) {
     // krunýř kraba ducha: světle pískový, průsvitný chitin; oči (variace 0) černé a lesklé
@@ -296,7 +323,9 @@ fn vs_grass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.clip = vu.vp * vec4f(wp, 1.0);
   o.wp = wp;
   o.mat = 1u;
-  o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0 * vec2f(1.0, 0.8);
+  let va = decodeVA(v.packed);
+  o.var_ao = va.xy * vec2f(1.0, 0.8);
+  o.across = va.z;
   o.t = tl;
   // Lepturus / Sporobolus: šedozelené, místy suché stébla
   let dry = smoothstep(0.55, 0.9, hash12(cell * 3.3 + 7.0));
@@ -348,7 +377,9 @@ fn vs_creeper(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.clip = vu.vp * vec4f(wp, 1.0);
   o.wp = wp;
   o.mat = v.packed & 255u;
-  o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
+  let va = decodeVA(v.packed);
+  o.var_ao = va.xy;
+  o.across = va.z;
   o.t = tl;
   // Ipomoea: sytě zelené lesklé dužnaté listy, načervenalé výběžky
   o.leaf = vec4f(0.05, 0.12, 0.025, 0.25);

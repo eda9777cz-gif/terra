@@ -87,6 +87,14 @@ fn pack(mat: u32, var: f32, ao: f32) -> u32 {
     mat | (q(var) << 8) | (q(ao) << 16)
 }
 
+/// Balení vrcholu listu: variace a okluze po 4 bitech, třetí bajt = poloha napříč čepelí 0..1
+/// (shader z ní kreslí střední žebro, žilky a okraj).
+fn pack_leaf(mat: u32, var: f32, ao: f32, across: f32) -> u32 {
+    let q4 = |v: f32| (v.clamp(0.0, 1.0) * 15.0 + 0.5) as u32;
+    let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    mat | (((q4(var) << 4) | q4(ao)) << 8) | (q8(across) << 16)
+}
+
 fn perp(d: Vec3) -> Vec3 {
     let d = d.try_normalize().unwrap_or(Vec3::Y);
     let a = if d.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
@@ -148,7 +156,12 @@ impl PlantMesh {
                 LeafKind::Needle => width * 0.5,
                 // obvejčitý / lopatkovitý: nejširší za polovinou
                 LeafKind::Succulent => width * 0.5 * (std::f32::consts::PI * t.powf(0.6)).sin().max(0.0),
-                _ => width * 0.5 * (std::f32::consts::PI * t.powf(0.75)).sin().max(0.0) * (0.15 + 0.85 * t.min(0.9) / 0.9).min(1.0),
+                // jednoduchý list: obvejčitý až eliptický, zaoblená špička, zúžení do řapíku
+                _ => {
+                    let body = (std::f32::consts::PI * t.powf(0.85)).sin().max(0.0).powf(0.6);
+                    let base = (t / 0.14).clamp(0.0, 1.0);
+                    width * 0.5 * body * (0.12 + 0.88 * base * base * (3.0 - 2.0 * base))
+                }
             };
             // prověšení: list se ohýbá dolů úměrně t²
             let center = base + dir * (len * t) - Vec3::Y * (droop * len * t * t);
@@ -156,10 +169,9 @@ impl PlantMesh {
             let s2 = tang.cross(up).normalize_or_zero();
             let nup = s2.cross(tang).normalize_or_zero();
             let lift = nup * (w * fold);
-            let pk = pack(mat, var, ao);
-            self.push(center + s2 * w + lift, (nup - s2 * fold).normalize_or_zero(), pk, t);
-            self.push(center, nup, pk, t);
-            self.push(center - s2 * w + lift, (nup + s2 * fold).normalize_or_zero(), pk, t);
+            self.push(center + s2 * w + lift, (nup - s2 * fold).normalize_or_zero(), pack_leaf(mat, var, ao, 0.0), t);
+            self.push(center, nup, pack_leaf(mat, var, ao, 0.5), t);
+            self.push(center - s2 * w + lift, (nup + s2 * fold).normalize_or_zero(), pack_leaf(mat, var, ao, 1.0), t);
         }
         for i in 0..n {
             let r0 = b0 + i * 3;
@@ -290,16 +302,16 @@ fn rosette(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, tip: Vec3, dir: Vec3,
     let scale = (count as f32 / n as f32 * lod.area_mul()).sqrt() * boost;
     let u = perp(dir);
     let v = dir.cross(u);
-    let segs = 2;
+    let segs = if lod == Lod::Full { 4 } else { 2 };
     for k in 0..n {
         let a = k as f32 * 2.39996 + rng.f() * 0.4;
-        let spread = 0.6 + 0.5 * rng.f(); // úhel od osy větvičky
+        let spread = 0.45 + 0.45 * rng.f(); // úhel od osy větvičky
         let radial = u * a.cos() + v * a.sin();
         let ldir = (dir * spread.cos() + radial * spread.sin() + Vec3::Y * 0.15).normalize();
         let (l, w) = leaf_dims(sp, rng);
         let up = ((Vec3::Y - ldir * ldir.y).normalize_or_zero() * 0.85 + radial * 0.15).normalize_or_zero();
-        let droop = 0.12 + 0.2 * rng.f();
-        m.leaf(kind, tip, ldir, up, l * scale, w * scale, droop, 0.25, segs, MAT_LEAF, leaf_var(rng, outer), ao);
+        let droop = 0.15 + 0.25 * rng.f();
+        m.leaf(kind, tip, ldir, up, l * scale, w * scale, droop, 0.12, segs, MAT_LEAF, leaf_var(rng, outer), ao);
     }
 }
 
