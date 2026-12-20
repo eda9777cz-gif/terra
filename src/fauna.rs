@@ -13,6 +13,8 @@ use crate::gen::Terrain;
 use glam::Vec3;
 use serde::Deserialize;
 
+// Datový model nese i pole pro budoucí systémy (názvy pro UI, barvy pro shader, citace pro dokumentaci).
+
 pub const MAT_SHELL: u32 = 7;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -25,6 +27,7 @@ pub enum BodyPlan {
     Cephalopod,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct FSource {
     pub key: String,
@@ -32,6 +35,7 @@ pub struct FSource {
     pub url: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct FEstimate {
     pub field: String,
@@ -39,6 +43,7 @@ pub struct FEstimate {
     pub reason: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct CrabColors {
     pub carapace: (f32, f32, f32),
@@ -47,6 +52,7 @@ pub struct CrabColors {
     pub eyes: (f32, f32, f32),
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnimalSpecies {
     pub id: String,
