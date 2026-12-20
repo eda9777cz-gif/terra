@@ -272,14 +272,23 @@ fn tnormal(xz: vec2f) -> vec3f {
 // (pozvolná návětrná a strmá závětrná strana, vlnová délka ~10 cm, výška ~7 mm, rozvětvené
 // fázovým šumem) a drobné nerovnosti zrn. Na skále a pod hlubší vodou se neuplatní.
 fn microH(p: vec2f) -> f32 {
+  // Větrné čeřiny (vlnová délka 7–14 cm, výška ~5 mm) jen ve skvrnách suchého písku nad dosahem vln,
+  // klikaté a větvené (silné prohnutí fáze); jinde ušlapaný povrch: nepravidelné důlky a hrbolky.
+  // Mokrý písek v dosahu vln je hladký, uhlazený stékající vodou.
+  let hgt = terr(p).x;
+  let dry = smoothstep(0.7, 1.4, hgt);
   let wd = vec2f(0.765, 0.644); // převládající pasát
   let along = dot(p, wd);
-  let warp = noise2(p * 1.3) * 0.6 + noise2(p * 4.1) * 0.15;
-  let f = fract(along / 0.1 + warp * 3.0);
+  let warp = noise2(p * 0.9) * 1.2 + noise2(p * 3.3) * 0.35 + noise2(p * 7.0) * 0.08;
+  let wl = 0.1 * (0.75 + 0.5 * noise2(p * 0.5 + 3.0));
+  let f = fract(along / wl + warp * 3.0);
   let prof = select(f / 0.72, (1.0 - f) / 0.28, f > 0.72);
-  let rip = (prof - 0.5) * 0.007 * (0.4 + 0.6 * noise2(p * 0.7 + 5.0));
-  let bumps = (noise2(p * 18.0) - 0.5) * 0.003 + (noise2(p * 55.0) - 0.5) * 0.0012;
-  return rip + bumps;
+  let field = smoothstep(0.42, 0.68, noise2(p * 0.28 + 11.0) * 0.75 + noise2(p * 1.1) * 0.25);
+  let rip = (prof - 0.5) * 0.006 * field * dry;
+  // ušlapaný a navátý povrch (stopy rozpadlé větrem, drobné kupky)
+  let trod = (noise2(p * 7.0 + 2.0) - 0.5) * 0.006 * (0.3 + 0.7 * dry) * (1.0 - 0.6 * field);
+  let bumps = (noise2(p * 18.0) - 0.5) * 0.0025 + (noise2(p * 55.0) - 0.5) * 0.001;
+  return rip + trod + bumps * (0.4 + 0.6 * dry);
 }
 // výška terénu včetně mikrogeometrie (váha `w` podle vzdálenosti) a deformace písku (stopy, nory)
 fn thd(xz: vec2f, w: f32) -> f32 {
@@ -1448,7 +1457,10 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let fine = noise2(p.xz * 6.0) * 0.14 + noise2(p.xz * 23.0) * 0.07 - 0.1;
   let nG = fbm2(p.xz * 0.45, 4) + fine;
   // kanál r pod hladinou nese mořské trávy – trávník jen na souši
-  let grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope) * smoothstep(0.05, 0.3, p.y - waterLevel);
+  var grassAmt = smoothstep(1.0 - gc.r - 0.06, 1.0 - gc.r + 0.06, nG * 1.15 - 0.05) * smoothstep(0.5, 0.2, slope) * smoothstep(0.05, 0.3, p.y - waterLevel);
+  // řídký porost na písku: ostré jednotlivé trsy místo rozmazaných zelených skvrn z hrubé mapy
+  let tuft = noise2(p.xz * 5.5 + 13.0) * 0.7 + noise2(p.xz * 14.0) * 0.3;
+  grassAmt *= smoothstep(0.62 - gc.r * 0.6, 0.68 - gc.r * 0.6, tuft);
   // trávy atolů (Lepturus, Sporobolus) jsou šedozelené, místy suché
   // podrost trávníku: hustá spleť stébel (jemné protažené proužky v různých směrech) a suchá stébla
   let wq = p.xz + vec2f(noise2(p.xz * 3.0), noise2(p.xz * 3.0 + 9.0)) * 0.6;
