@@ -404,7 +404,7 @@ impl VegRenderer {
         if redo_shadow {
             let svp = Self::shadow_matrix(sun, world_size);
             let texel = (world_size + 16.0) / SHADOW_SIZE as f32;
-            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: svp.to_cols_array_2d(), params: [texel, 0.0015, 1.0, 0.0] }));
+            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: svp.to_cols_array_2d(), params: [texel, 0.00025, 1.0, 0.0] }));
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("veg stin"),
                 color_attachments: &[],

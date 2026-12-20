@@ -40,12 +40,28 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let c0 = vinst[i * 5u];
   let c1 = vinst[i * 5u + 1u];
   let c2 = vinst[i * 5u + 2u];
-  let wp = c0.xyz * v.pos.x + c1.xyz * v.pos.y + c2.xyz * v.pos.z + vec3f(c0.w, c1.w, c2.w);
+  var wp = c0.xyz * v.pos.x + c1.xyz * v.pos.y + c2.xyz * v.pos.z + vec3f(c0.w, c1.w, c2.w);
   var o: VOut;
-  o.clip = vu.vp * vec4f(wp, 1.0);
-  o.wp = wp;
   let nl = octDecode(v.oct);
   o.n = normalize(c0.xyz * nl.x + c1.xyz * nl.y + c2.xyz * nl.z);
+  // vítr: ohyb celé rostliny ~ výška² (konzola s tuhostí kmene) a nárazy; listy se chvějí
+  let wspd = g.weather.x;
+  let wdir = vec3f(cos(g.weather.y), 0.0, sin(g.weather.y));
+  let tt = g.world.z;
+  let ph = c0.w * 0.37 + c2.w * 0.21;
+  let hy = max(wp.y - c1.w, 0.0);
+  let gust = 0.6 + 0.3 * sin(tt * 1.1 + ph) + 0.15 * sin(tt * 2.7 + ph * 1.7) + 0.1 * sin(tt * 4.3 + ph * 0.6);
+  let bend = 0.00004 * wspd * wspd * hy * hy * gust;
+  wp += wdir * bend - vec3f(0.0, bend * bend / max(hy, 0.5) * 0.5, 0.0);
+  let mat = v.packed & 255u;
+  if (mat == 1u || mat == 2u) {
+    let tl = f32(v.packed >> 24u) / 255.0;
+    let hsh = fract(sin(dot(v.pos, vec3f(12.9898, 78.233, 37.719))) * 43758.5453);
+    let flutter = (0.004 + 0.0025 * wspd) * tl * sin(tt * (7.0 + 5.0 * hsh) + hsh * 6.28 + ph);
+    wp += o.n * flutter + wdir * abs(flutter) * 0.5;
+  }
+  o.clip = vu.vp * vec4f(wp, 1.0);
+  o.wp = wp;
   o.mat = v.packed & 255u;
   o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
   o.t = f32(v.packed >> 24u) / 255.0;
