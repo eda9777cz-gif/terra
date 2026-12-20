@@ -313,16 +313,22 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     direct = max((ndl + 0.35) / 1.35, 0.0);
   }
   // difuzní průsvit tenkého listu: světlo prošlé čepelí, zabarvené chlorofylem
+  // Prosvícení: světlo prochází čepelí ze strany odvrácené od kamery. Stín se testuje v bodě posunutém
+  // ke slunci (za list), jinak by list stínil sám sebe a protisvětlo by nikdy nevzniklo. Propustnost
+  // listu ~0,3–0,45 v zelené, málo v modré a červené (chlorofyl, PROSPECT); průchozí světlo se rozptyluje
+  // dopředu, proto září nejvíc při pohledu proti slunci.
   var transCol = vec3f(0.0);
-  if (leaf) {
-    transCol = albedo * vec3f(1.1, 1.25, 0.55) * trans * max(-ndl, 0.0) * 1.6;
+  if (leaf && ndl < 0.0 && g.sun_e.g > 0.0) {
+    var shT = cloudShadow(in.wp) * vegShadow(in.wp + L * 0.25);
+    let fwdS = 1.0 + 2.5 * pow(max(dot(rd, L), 0.0), 6.0);
+    transCol = albedo * vec3f(0.95, 1.3, 0.45) * trans * (-ndl * 0.6 + 0.4) * fwdS * 1.9 * shT;
   }
   var amb = g.sky_amb.rgb * (0.5 + 0.5 * n.y) * ao;
   if (leaf) {
     // list propouští i světlo oblohy z druhé strany (spodní listy proti obloze nejsou černé)
     amb += g.sky_amb.rgb * (0.5 - 0.5 * n.y) * ao * (0.2 + trans * 0.5) * vec3f(0.9, 1.05, 0.7);
   }
-  var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + amb) + g.sun_e.rgb * sh * transCol / PI;
+  var col = albedo / PI * (g.sun_e.rgb * sh * direct + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + amb) + g.sun_e.rgb * transCol / PI;
   // lesk voskové vrstvy (GGX)
   let h = normalize(L - rd);
   let nh = max(dot(n, h), 0.0);

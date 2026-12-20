@@ -37,6 +37,35 @@ fn flare(uv: vec2f, thr: f32, aspect: f32) -> vec3f {
   return acc;
 }
 
+// AgX (T. J. Sobotka, výchozí zobrazovací transformace Blenderu): tónová křivka v logaritmickém
+// prostoru s vlastními primárami – jasné barvy přirozeně blednou do bílé jako u filmu/fotografie,
+// bez neonového přesycení zelení a posunů odstínu typických pro ACES. Aproximace B. Wrensch (2023).
+fn agxContrast(x: vec3f) -> vec3f {
+  let x2 = x * x;
+  let x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+fn agx(c: vec3f) -> vec3f {
+  let m = mat3x3f(vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+                  vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
+                  vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+  let mi = mat3x3f(vec3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+                   vec3f(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+                   vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+  let minEv = -12.47393;
+  let maxEv = 4.026069;
+  var v = m * max(c, vec3f(0.0));
+  v = clamp(log2(max(v, vec3f(1e-10))), vec3f(minEv), vec3f(maxEv));
+  v = (v - minEv) / (maxEv - minEv);
+  v = agxContrast(v);
+  // jemný „look“: o něco víc sytosti ve středních tónech (jako fotoaparát)
+  let lum = dot(v, vec3f(0.2126, 0.7152, 0.0722));
+  v = lum + (v - lum) * 1.12;
+  v = mi * v;
+  // výstup je v kódování displeje (~gama 2,2); cíl je sRGB textura, proto zpět do lineárního
+  return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+}
+
 fn aces(x: vec3f) -> vec3f {
   let a = 2.51;
   let b = 0.03;
@@ -137,7 +166,9 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   // paobraz = jen přebytek vybělení proti tomu, co vytváří aktuální obraz (při klidném pohledu nula,
   // takže žádné světlé lemy kolem siluet); projeví se po pohledu do slunce a pohybu očí
   let excess = max(pl.rgb - vec3f(pl.a), vec3f(0.0));
-  c *= vec3f(1.0) - 0.85 * smoothstep(vec3f(0.18), vec3f(0.6), excess);
+  // jen po extrémním vybělení (pohled do slunce); oblohu a světlé plochy oko mikropohyby „roztírá“,
+  // takže viditelný paobraz po nich nevzniká (dřív se do obrazu „vypalovaly“ předchozí scény)
+  c *= vec3f(1.0) - 0.6 * smoothstep(vec3f(0.6), vec3f(0.92), excess);
 
   // skotopické vidění (tyčinky): jas dle Larson et al., modrý posun a ztráta barev
   let X = dot(c, vec3f(0.4124, 0.3576, 0.1805));
@@ -150,7 +181,8 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   // expozice podle adaptačního stavu (klíč roste s jasem: noc zůstane tmavá jako ve skutečnosti)
   let key = 0.2 * (1.03 - 2.0 / (2.0 + log(La + 1.0) / log(10.0))) / 0.66;
   var x = c * (key / La);
-  var o = aces(x);
+  // AgX má střední šedou 0,18 výš než ACES -> o něco nižší expozice
+  var o = agx(x * 0.9);
 
   // jemná vinětace a zaměřovací bod
   let d = in.uv - 0.5;
