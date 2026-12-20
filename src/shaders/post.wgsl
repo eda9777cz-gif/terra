@@ -69,9 +69,19 @@ fn fs(in: VSOut) -> @location(0) vec4f {
 
   // paobraz: lokálně vybělené čípky reagují slaběji (normováno průměrným vybělením, takže
   // rovnoměrné denní vybělení obraz neztmaví – to řeší adaptace); kanály zvlášť -> doplňkové barvy
-  let pl = textureSampleLevel(retina, samp, in.uv, 0.0).rgb;
+  // rozmazaná mapa (mikropohyby oka): 9 vzorků v okolí ~2 texely sítnice
+  var pl = vec3f(0.0);
+  let rt = 1.0 / vec2f(textureDimensions(retina));
+  for (var k = 0; k < 9; k++) {
+    let o = vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0) * rt * 2.0;
+    pl += textureSampleLevel(retina, samp, in.uv + o, 0.0).rgb;
+  }
+  pl /= 9.0;
   let pg = clamp(eye[2], 0.0, 0.95);
-  c *= clamp((vec3f(1.0) - pl) / (1.0 - pg), vec3f(0.05), vec3f(1.6));
+  // paobraz jen po silném lokálním vybělení (slunce, odlesky) – běžný kontrast scény ho nevytváří;
+  // projevuje se ztmavením (negativní paobraz), doplňková barva vzniká rozdílem kanálů
+  let excess = max(pl - vec3f(pg), vec3f(0.0));
+  c *= vec3f(1.0) - 0.85 * smoothstep(vec3f(0.18), vec3f(0.6), excess);
 
   // skotopické vidění (tyčinky): jas dle Larson et al., modrý posun a ztráta barev
   let X = dot(c, vec3f(0.4124, 0.3576, 0.1805));

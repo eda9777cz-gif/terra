@@ -114,15 +114,20 @@ const W_ABS: vec3f = vec3f(0.42, 0.065, 0.028);
 const W_SCA: vec3f = vec3f(0.006, 0.008, 0.012);
 
 // ---------------------------------------------------------------- šum
+// Celočíselný hash PCG (Jarzynski & Olano 2020) nad bity floatu: stabilní i pro velké souřadnice
+// (dřívější fract(p * 0.1031) ztrácel přesnost a dělal blokové vzory daleko od středu světa).
+fn pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
 fn hash12(p: vec2f) -> f32 {
-  var p3 = fract(vec3f(p.x, p.y, p.x) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+  let b = bitcast<vec2u>(p + vec2f(0.0));
+  return f32(pcg(pcg(b.x) ^ b.y) >> 8u) / 16777216.0;
 }
 fn hash13(q: vec3f) -> f32 {
-  var p3 = fract(q * 0.1031);
-  p3 += dot(p3, p3.zyx + 31.32);
-  return fract((p3.x + p3.y) * p3.z);
+  let b = bitcast<vec3u>(q + vec3f(0.0));
+  return f32(pcg(pcg(pcg(b.x) ^ b.y) ^ b.z) >> 8u) / 16777216.0;
 }
 fn noise2(p: vec2f) -> f32 {
   let i = floor(p);
@@ -1089,11 +1094,11 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     albedo *= vec3f(0.85, 0.95, 0.9);
     // louky mořských trav (Thalassia, Halodule, Syringodium) – kanál r pod hladinou
     let nS = fbm2(p.xz * 0.3 + 11.0, 4) + noise2(p.xz * 5.0) * 0.12 - 0.06;
-    let sgAmt = smoothstep(1.0 - gc.r - 0.07, 1.0 - gc.r + 0.07, nS * 1.15 - 0.05);
+    let sgAmt = smoothstep(1.0 - gc.r - 0.2, 1.0 - gc.r + 0.2, nS * 1.15 - 0.05) * 0.75;
     // listy s nárůsty řas a rozsivek: tmavě olivové až hnědozelené, jemně pruhované
     let blades = 0.75 + 0.35 * noise2(p.xz * vec2f(60.0, 14.0));
-    let seagrass = mix(vec3f(0.05, 0.09, 0.03), vec3f(0.11, 0.12, 0.05), fbm2(p.xz * 1.3, 2)) * blades;
-    albedo = mix(albedo, seagrass, sgAmt * smoothstep(-0.25, -0.6, p.y - waterLevel));
+    let seagrass = mix(vec3f(0.09, 0.12, 0.06), vec3f(0.16, 0.16, 0.09), fbm2(p.xz * 1.3, 2)) * blades;
+    albedo = mix(albedo, seagrass, sgAmt * smoothstep(-0.4, -1.3, p.y - waterLevel));
   }
 
   let L = g.sun_dir.xyz;
@@ -1217,6 +1222,13 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   if (tb > 0.0) {
     path = tb;
     floorc = shadeTerrain(p + rr * tb, rr, w.x);
+  } else {
+    // tenká voda u břehu: paprsek začal pod terénem a nic nenašel – dno je přímo pod hladinou
+    let depth = max(w.x - th(p.xz), 0.0);
+    if (depth < 3.0) {
+      path = depth / max(-rr.y, 0.15);
+      floorc = shadeTerrain(vec3f(p.x, th(p.xz), p.z), rr, w.x);
+    }
   }
   let ext = W_ABS + W_SCA;
   let trans = exp(-ext * path);
