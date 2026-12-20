@@ -45,6 +45,7 @@ impl Weather {
 pub struct World {
     pub terrain: Terrain,
     pub palms: Vec<Palm>,
+    pub stones: crate::stones::Stones,
     pub sky: Sky,
     pub weather: Weather,
     pub weather_target: u32,
@@ -57,10 +58,11 @@ impl World {
         let terrain = Terrain::generate(seed, 1024.0, 2048);
         let palms = place_palms(&terrain, seed);
         log::info!("palem: {}", palms.len());
+        let stones = crate::stones::Stones::spawn(&terrain, seed);
         let w = Weather::preset(weather);
         let mut sky = Sky::new(14.0, 80.0, tod);
         sky.advance(0.0, w.cloud);
-        World { terrain, palms, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
+        World { terrain, palms, stones, sky, weather: w, weather_target: weather, time_scale: 24.0 / (48.0 * 60.0) }
     }
 
     /// Pevný krok simulace světa.

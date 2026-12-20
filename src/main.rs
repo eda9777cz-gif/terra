@@ -10,6 +10,7 @@ mod math;
 mod ocean;
 mod player;
 mod render;
+mod stones;
 mod world;
 
 use glam::Vec3;
@@ -240,6 +241,10 @@ impl App {
                 KeyCode::Digit3 => self.world.weather_target = 2,
                 KeyCode::Digit4 => self.world.weather_target = 3,
                 KeyCode::KeyR => self.auto_res = !self.auto_res,
+                KeyCode::KeyE => {
+                    let (eye, fwd) = (self.player.eye(), self.player.forward());
+                    self.world.stones.try_pick(eye, fwd);
+                }
                 KeyCode::BracketLeft | KeyCode::BracketRight => {
                     let d = if code == KeyCode::BracketLeft { -0.1 } else { 0.1 };
                     self.max_scale = (self.max_scale + d).clamp(0.3, 1.0);
@@ -270,6 +275,8 @@ impl App {
         while self.acc >= step {
             self.player.step(step, &self.input, &self.world.terrain, &self.world.palms);
             self.world.step(step);
+            let (eye, fwd) = (self.player.eye(), self.player.forward());
+            self.world.stones.step(step, &self.world.terrain, eye, fwd, self.time_s);
             self.acc -= step;
         }
         let Some(g) = &mut self.gfx else { return };
@@ -310,7 +317,7 @@ impl App {
             let h = s.time_of_day as u32;
             let m = ((s.time_of_day - h as f32) * 60.0) as u32;
             g.window.set_title(&format!(
-                "Terra F0 | {:.0} fps ({:.1} ms) | GPU {:.1} ms | {:02}:{:02} | {} | interni {:.0}%{} | {}",
+                "Terra F0 | {:.0} fps ({:.1} ms) | GPU {:.1} ms | {:02}:{:02} | {} | interni {:.0}%{} | {} | zabky {}",
                 self.fps_n as f32 / self.fps_t,
                 self.fps_t / self.fps_n as f32 * 1000.0,
                 g.renderer.gpu_ms,
@@ -319,7 +326,8 @@ impl App {
                 Weather::name(self.world.weather_target),
                 g.renderer.internal_scale * 100.0,
                 if self.auto_res { " auto" } else { "" },
-                if self.player.fly { "let" } else { "chuze" }
+                if self.player.fly { "let" } else { "chuze" },
+                self.world.stones.last_skips
             ));
             self.fps_t = 0.0;
             self.fps_n = 0;
@@ -389,9 +397,17 @@ impl ApplicationHandler for App {
                     self.key(c, state == ElementState::Pressed);
                 }
             }
-            WindowEvent::MouseInput { .. } => {
+            WindowEvent::MouseInput { state, button: winit::event::MouseButton::Left, .. } => {
                 if !self.grabbed {
-                    self.grab(true);
+                    if state == ElementState::Pressed {
+                        self.grab(true);
+                    }
+                } else if self.world.stones.held.is_some() {
+                    if state == ElementState::Pressed {
+                        self.world.stones.charge = Some(0.0);
+                    } else if self.world.stones.charge.is_some() {
+                        self.world.stones.throw(self.player.forward(), self.player.vel);
+                    }
                 }
             }
             WindowEvent::Focused(false) => self.keys.clear(),
@@ -429,7 +445,7 @@ fn main() {
         return;
     }
     println!("Terra F0 - ovladani: WASD pohyb, Shift beh, Mezernik skok/plavani nahoru, C/Ctrl dolu,");
-    println!("  F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
+    println!("  E zvednout kamen, leve tlacitko (drzet = sila) hodit, F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
     let world = World::new(args.seed, args.tod, args.weather);
     let (pos, yaw) = spawn_point(&world);
     let el = EventLoop::new().unwrap();

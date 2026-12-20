@@ -35,7 +35,9 @@ Hotovo: okno a smyčka (winit 0.30, wgpu 31), pevný krok 120 Hz, procedurální
 erozí a balvany, FFT oceán (JONSWAP, 256², Stockham na GPU) s příbojem, pěnou, odrazem a lomem, atmosféra Rayleigh/Mie/ozon,
 slunce/měsíc/hvězdy z astronomie, den a noc, sky-view LUT, volumetrické mraky, TAA, měření času GPU
 (timestamp queries, zobrazeno v titulku) a dynamické rozlišení podle něj, adaptace oka se zornicí,
-skotopické vidění, chůze a plavání, 240 procedurálních palem (SDF + mřížka pro trasování, stíny, kolize). Headless render: `cargo run --release -- --shot out.png ...`.
+skotopické vidění, chůze a plavání, 240 procedurálních palem (SDF + mřížka pro trasování, stíny, kolize),
+volné kameny se zvednutím, hodem a žabkami (`src/stones.rs`, testy). Zadání pro systém vegetace:
+`docs/PROMPT_VEGETACE.md`. Headless render: `cargo run --release -- --shot out.png ...`.
 Ověřeno jen na softwarovém Vulkanu (lavapipe), **na RTX 3060 se ještě neměřilo**.
 
 Známá omezení jsou na konci README (oceán není FFT, atmosféra bez LUT, softwarové trasování,
@@ -57,8 +59,7 @@ Brána F0: ostrov v 1080p na stabilních 60 fps na RTX 3060. Postup:
      `terra-gen`, `terra-demo` …) podle sekce Architektura.
 3. Pak F1 (demo Ostrov): hybridní path tracer s ray query (`wgpu` `Features::EXPERIMENTAL_RAY_QUERY`,
    se softwarovou BVH jako zálohou), ReSTIR DI + radiance cache pro GI, růstový model palem
-   (palmy už se vykreslují jako SDF v `scene.wgsl`, převést je na geometrii v BLAS/TLAS), keře, tuhá tělesa (`rapier3d` jako start), zvednutí a hod kamene, žabky (fyzika podle
-   Clanet 2004), kácení palmy a štípání dřeva, oheň (fluidní simulace jako zdroj světla), modální
+   (palmy už se vykreslují jako SDF v `scene.wgsl`, převést je na geometrii v BLAS/TLAS), keře, tuhá tělesa (`rapier3d` jako start), kácení palmy a štípání dřeva, oheň (fluidní simulace jako zdroj světla), modální
    syntéza zvuku z FEM analýzy objektů + HRTF, pak ray-traced šíření zvuku.
 
 ## Pravidla práce

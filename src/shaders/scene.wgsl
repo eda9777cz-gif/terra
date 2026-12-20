@@ -10,6 +10,7 @@
 @group(0) @binding(5) var oceanSamp: sampler;
 @group(0) @binding(6) var<storage, read> palms: array<vec4f>;
 @group(0) @binding(7) var<storage, read> palmCells: array<u32>;
+@group(0) @binding(8) var<storage, read> stones: array<vec4f, 64>;
 
 const FAR: f32 = 60000.0;
 const TERRAIN_TOP: f32 = 45.0;
@@ -297,6 +298,83 @@ fn palmNormal(i: u32, p: vec3f) -> vec3f {
   let e = vec2f(0.004, -0.004);
   return normalize(e.xyy * palmLocal(i, p + e.xyy).x + e.yyx * palmLocal(i, p + e.yyx).x
                  + e.yxy * palmLocal(i, p + e.yxy).x + e.xxx * palmLocal(i, p + e.xxx).x);
+}
+
+// ---------------------------------------------------------------- volné kameny (max 32, hrubou silou)
+fn qrot(q: vec4f, v: vec3f) -> vec3f {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+fn stoneSDF(i: u32, wp: vec3f) -> f32 {
+  let a = stones[i * 2u];
+  let q = stones[i * 2u + 1u];
+  let lp = qrot(vec4f(-q.xyz, q.w), wp - a.xyz);
+  let r = a.w;
+  let rad = vec3f(1.15, 0.72, 0.95) * r;
+  let k0 = length(lp / rad);
+  let k1 = length(lp / (rad * rad));
+  var d = k0 * (k0 - 1.0) / max(k1, 1e-5);
+  d += (noise3(lp / r * 2.5 + f32(i) * 7.1) - 0.5) * 0.18 * r;
+  return d * 0.8;
+}
+fn traceStones(ro: vec3f, rd: vec3f, tmax: f32) -> vec2f {
+  var best = tmax;
+  var bi = -1.0;
+  for (var i = 0u; i < 32u; i++) {
+    let a = stones[i * 2u];
+    if (a.w <= 0.0) { continue; }
+    let sh = sphereHit(ro, rd, vec4f(a.xyz, a.w * 1.3));
+    var t = max(sh.x, 0.0);
+    let te = min(sh.y, best);
+    if (t >= te) { continue; }
+    for (var s = 0; s < 40; s++) {
+      let d = stoneSDF(i, ro + rd * t);
+      if (d < 0.0005 + t * 0.0004) {
+        best = t;
+        bi = f32(i);
+        break;
+      }
+      t += d;
+      if (t > te) { break; }
+    }
+  }
+  if (bi >= 0.0) { return vec2f(best, bi); }
+  return vec2f(-1.0, 0.0);
+}
+fn stoneShadow(p: vec3f, L: vec3f) -> f32 {
+  var res = 1.0;
+  for (var i = 0u; i < 32u; i++) {
+    let a = stones[i * 2u];
+    if (a.w <= 0.0) { continue; }
+    let oc = a.xyz - p;
+    let t = dot(oc, L);
+    if (t <= 0.0 || t > 30.0) { continue; }
+    let d = length(oc - L * t) - a.w * 0.85;
+    res = min(res, clamp(d / (0.012 * t + 0.02), 0.0, 1.0));
+  }
+  return res;
+}
+fn shadeStone(p: vec3f, rd: vec3f, i: u32) -> vec3f {
+  let e = vec2f(0.0015, -0.0015);
+  let n = normalize(e.xyy * stoneSDF(i, p + e.xyy) + e.yyx * stoneSDF(i, p + e.yyx)
+                  + e.yxy * stoneSDF(i, p + e.yxy) + e.xxx * stoneSDF(i, p + e.xxx));
+  let a = stones[i * 2u];
+  let q = stones[i * 2u + 1u];
+  let lp = qrot(vec4f(-q.xyz, q.w), p - a.xyz) / a.w;
+  let lich = smoothstep(0.55, 0.65, noise3(lp * 4.0 + f32(i)));
+  var albedo = mix(vec3f(0.47, 0.44, 0.40), vec3f(0.14, 0.13, 0.12), lich * 0.8);
+  let wet = smoothstep(0.25, -0.05, p.y);
+  albedo *= mix(1.0, 0.55, wet);
+  let L = g.sun_dir.xyz;
+  let ndl = max(dot(n, L), 0.0);
+  var sh = 0.0;
+  if (ndl > 0.0 && g.sun_e.g > 0.0) {
+    sh = terrainShadow(p + n * 0.02, L) * cloudShadow(p) * palmShadow(p + n * 0.02, L);
+  }
+  var col = albedo / PI * (g.sun_e.rgb * ndl * sh + g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0) + g.sky_amb.rgb * (0.6 + 0.4 * n.y));
+  let h = normalize(L - rd);
+  col += g.sun_e.rgb * sh * ndl * pow(max(dot(n, h), 0.0), mix(20.0, 120.0, wet)) * mix(0.01, 0.06, wet);
+  return col;
 }
 
 // ---------------------------------------------------------------- voda
@@ -590,7 +668,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   var shadow = 0.0;
   if (ndl > 0.0 && g.sun_e.g > 0.0) {
     shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
-    if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L); }
+    if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L) * stoneShadow(p + n * 0.02, L); }
   }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
@@ -759,9 +837,15 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   var tlim = tmax;
   if (tt > 0.0) { tlim = tt; }
   let tp = tracePalms(ro, rd, min(tlim, 900.0), false);
+  var tnear = min(tlim, 900.0);
+  if (tp.x > 0.0) { tnear = tp.x; }
+  let tsn = traceStones(ro, rd, tnear);
   var col = vec3f(0.0);
   var dist = FAR;
-  if (tp.x > 0.0) {
+  if (tsn.x > 0.0) {
+    dist = tsn.x;
+    col = fog(shadeStone(ro + rd * tsn.x, rd, u32(tsn.y)), tsn.x, rd, skyc);
+  } else if (tp.x > 0.0) {
     dist = tp.x;
     col = fog(shadePalm(ro + rd * tp.x, rd, tp.y, u32(tp.z)), tp.x, rd, skyc);
   } else if (tt > 0.0) {

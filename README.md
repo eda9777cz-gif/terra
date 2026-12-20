@@ -32,6 +32,8 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | Shift | běh |
 | Mezerník | skok / plavání nahoru |
 | C nebo Ctrl | dolů (plavání, let) |
+| E | zvednout kámen, na který míříš |
+| levé tlačítko | držet = nabít sílu, pustit = hodit (plochý rychlý hod = žabky) |
 | F | volný let (ladění) |
 | T | zrychlený čas (den za ~48 s) |
 | 1 až 4 | počasí: jasno, polojasno, zataženo, bouřka |
@@ -76,6 +78,9 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **Palmy (náběh F1)**: 240 procedurálních kokosových palem (`gen::place_palms`), SDF kmen se zakřivením
   a prstenci, 10 listů s prověšením a prosvícením, kokosy; trasování přes mřížku 32×32 buněk (2D DDA),
   stíny palem na terénu i na sobě navzájem, kolize hráče s kmeny.
+- **Kameny a žabky (náběh F1)**: 32 volných kamenů na pláži (`src/stones.rs`): zvednutí, hod s nabitím
+  (síla z energie paže a hmotnosti), odpor vzduchu, kutálení a tření o písek, vztlak a odpor ve vodě,
+  žabky podle úhlu dráhy, rychlosti a rotace (Clanet et al. 2004); vykreslení jako SDF se stíny; testy.
 - **Hráč**: chůze po terénu, brodění, plavání se vztlakem, volný let.
 
 ## Struktura
@@ -109,5 +114,5 @@ src/
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
-- Palmy zatím nerostou, nejde je kácet a neodrážejí se ve vodě; bez zvuku a interakcí (házení, kácení) – F1.
+- Palmy zatím nerostou, nejde je kácet a neodrážejí se ve vodě; bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

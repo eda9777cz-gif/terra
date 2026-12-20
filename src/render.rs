@@ -67,6 +67,7 @@ pub struct Renderer {
     sky_view: wgpu::TextureView,
     timer: Option<GpuTimer>,
     ocean: crate::ocean::Ocean,
+    stone_buf: wgpu::Buffer,
     /// čas GPU posledního změřeného snímku (ms), 0 = nedostupné
     pub gpu_ms: f32,
     /// časy průchodů (ms): oceán, obloha, scéna, TAA, výstup
@@ -263,6 +264,12 @@ impl Renderer {
             mapped_at_creation: false,
         });
         queue.write_buffer(&palm_buf, 0, bytemuck::cast_slice(&pdata));
+        let stone_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kameny"),
+            size: (crate::stones::MAX_STONES * 32) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let grid = crate::gen::palm_grid(&world.palms, terrain.size);
         let grid_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("palmy mrizka"),
@@ -290,6 +297,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&ocean_sampler) },
                 wgpu::BindGroupEntry { binding: 6, resource: palm_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 7, resource: grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: stone_buf.as_entire_binding() },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
@@ -333,6 +341,7 @@ impl Renderer {
             sky_view,
             timer,
             ocean,
+            stone_buf,
             gpu_ms: 0.0,
             pass_ms: [0.0; 5],
             sky_measured: false,
@@ -467,6 +476,7 @@ impl Renderer {
             misc: [dt.max(1e-4), wth.wetness, if self.reset { 1.0 } else { 0.0 }, crate::ocean::PATCH],
         };
         self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&gl));
+        self.queue.write_buffer(&self.stone_buf, 0, bytemuck::cast_slice(&world.stones.gpu_data()));
         let cur = (self.frame % 2) as usize;
         let mut enc = self.device.create_command_encoder(&Default::default());
         use std::sync::atomic::Ordering;
