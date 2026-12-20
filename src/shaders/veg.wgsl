@@ -37,10 +37,16 @@ struct VOut {
 @vertex
 fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let i = vis[ii];
-  let c0 = vinst[i * 5u];
-  let c1 = vinst[i * 5u + 1u];
-  let c2 = vinst[i * 5u + 2u];
+  let c0 = vinst[i * 6u];
+  let c1 = vinst[i * 6u + 1u];
+  let c2 = vinst[i * 6u + 2u];
   var wp = c0.xyz * v.pos.x + c1.xyz * v.pos.y + c2.xyz * v.pos.z + vec3f(c0.w, c1.w, c2.w);
+  // palmy: kvadratický náklon kmene (shodný se SDF palmou a kolizí hráče)
+  let e = vinst[i * 6u + 5u];
+  if (e.w > 0.5) {
+    let hy0 = max(wp.y - c1.w, 0.0);
+    wp += vec3f(e.x, 0.0, e.y) * hy0 * hy0 / e.z;
+  }
   var o: VOut;
   let nl = octDecode(v.oct);
   o.n = normalize(c0.xyz * nl.x + c1.xyz * nl.y + c2.xyz * nl.z);
@@ -65,8 +71,8 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.mat = v.packed & 255u;
   o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
   o.t = f32(v.packed >> 24u) / 255.0;
-  o.leaf = vinst[i * 5u + 3u];
-  o.bark = vinst[i * 5u + 4u];
+  o.leaf = vinst[i * 6u + 3u];
+  o.bark = vinst[i * 6u + 4u];
   o.lp = v.pos + vec3f(f32(i) * 7.31, 0.0, f32(i) * 3.17);
   return o;
 }
@@ -113,6 +119,11 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = in.leaf.w;
     rough = mix(0.6, 0.25, in.bark.w);
     spec = 0.03 + 0.05 * in.bark.w;
+  } else if (in.mat == 4u) {
+    // kokosové ořechy: zelené až žlutohnědé, lesklé
+    albedo = mix(vec3f(0.12, 0.16, 0.03), vec3f(0.30, 0.22, 0.06), in.var_ao.x);
+    rough = 0.45;
+    spec = 0.04;
   } else if (in.mat == 2u) {
     albedo = mix(vec3f(0.16, 0.10, 0.05), vec3f(0.33, 0.24, 0.12), in.var_ao.x) * (0.8 + 0.3 * noise2(in.lp.xz * 30.0));
     trans = 0.15;

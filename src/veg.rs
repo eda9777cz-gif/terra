@@ -69,6 +69,8 @@ pub struct VegRenderer {
     shadow_bg: wgpu::BindGroup,
     last_sun: Vec3,
     pub enabled: bool,
+    /// palmy se kreslí jako geometrie (scéna pak vypne SDF palmy v primárním pohledu a jejich stíny)
+    pub palms_geom: bool,
     /// počty z posledního snímku: viditelné instance, trojúhelníky
     pub stats: (usize, u64),
 }
@@ -100,7 +102,7 @@ impl VegRenderer {
             used[p.species as usize] = true;
         }
         for (si, s) in species.iter().enumerate() {
-            if !used[si] || !s.form.kind.is_instance() || s.form.kind == FormKind::Palm {
+            if !used[si] || !s.form.kind.is_instance() {
                 continue;
             }
             proto_of[si] = Some(parts.len());
@@ -127,6 +129,7 @@ impl VegRenderer {
         let avg = |a: (f32, f32, f32), b: (f32, f32, f32)| [(a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5];
         let mut idata: Vec<[f32; 4]> = Vec::new();
         let mut insts = Vec::new();
+        let mut has_palms = false;
         for p in instances {
             let Some(base) = proto_of[p.species as usize] else { continue };
             let s = &species[p.species as usize];
@@ -137,12 +140,14 @@ impl VegRenderer {
             let sxz = ((p.crown_radius / pc).max(0.2) * sy).sqrt();
             let rot = (p.seed >> 8) as f32 / (1u32 << 24) as f32 * std::f32::consts::TAU;
             let (sn, cs) = rot.sin_cos();
-            // sloupce matice: otočení kolem Y × měřítko, pak smyk podle náklonu (x' = x + lean·y)
-            let lean = [p.lean[0] * 0.5, p.lean[1] * 0.5];
+            // sloupce matice: otočení kolem Y × měřítko, pak smyk podle náklonu (x' = x + lean·y);
+            // palmy mají náklon kvadratický (x' = x + lean·y²/h) – ten přidá shader, smyk je nulový
+            let palm = s.form.kind == FormKind::Palm;
+            let lean = if palm { [0.0, 0.0] } else { [p.lean[0] * 0.5, p.lean[1] * 0.5] };
             let c0 = Vec3::new(cs * sxz, 0.0, -sn * sxz);
             let c1 = Vec3::new(lean[0] * sy, sy, lean[1] * sy);
             let c2 = Vec3::new(sn * sxz, 0.0, cs * sxz);
-            let pos = Vec3::new(p.pos[0], p.pos[1] - 0.08, p.pos[2]);
+            let pos = Vec3::new(p.pos[0], p.pos[1] - if palm { 0.0 } else { 0.08 }, p.pos[2]);
             idata.push([c0.x, c0.y, c0.z, pos.x]);
             idata.push([c1.x, c1.y, c1.z, pos.y]);
             idata.push([c2.x, c2.y, c2.z, pos.z]);
@@ -150,11 +155,14 @@ impl VegRenderer {
             let bark = avg(s.appearance.bark_rgb.0, s.appearance.bark_rgb.1);
             idata.push([leaf[0], leaf[1], leaf[2], s.appearance.leaf_transmittance]);
             idata.push([bark[0], bark[1], bark[2], s.appearance.leaf_gloss]);
-            let r = (p.height * 0.6).max(p.crown_radius * 1.2) + 1.0;
-            insts.push(Inst { center: pos + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r, proto });
+            idata.push([p.lean[0], p.lean[1], p.height.max(0.5), if palm { 1.0 } else { 0.0 }]);
+            let r = (p.height * 0.6).max(p.crown_radius * 1.2) + 1.0 + if palm { 5.0 } else { 0.0 };
+            let lc = if palm { Vec3::new(p.lean[0], 0.0, p.lean[1]) * p.height * 0.4 } else { Vec3::ZERO };
+            insts.push(Inst { center: pos + lc + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r, proto });
+            has_palms |= palm;
         }
         if idata.is_empty() {
-            idata.extend_from_slice(&[[0.0; 4]; 5]);
+            idata.extend_from_slice(&[[0.0; 4]; 6]);
         }
         log::info!(
             "vegetace (geometrie): {} prototypu, {} vrcholu, {} trojuhelniku, {} instanci, {:.2} s",
@@ -310,6 +318,7 @@ impl VegRenderer {
             shadow_bg,
             last_sun: Vec3::ZERO,
             enabled: true,
+            palms_geom: has_palms,
             stats: (0, 0),
         }
     }
@@ -404,7 +413,7 @@ impl VegRenderer {
         if redo_shadow {
             let svp = Self::shadow_matrix(sun, world_size);
             let texel = (world_size + 16.0) / SHADOW_SIZE as f32;
-            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: svp.to_cols_array_2d(), params: [texel, 0.00025, 1.0, 0.0] }));
+            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: svp.to_cols_array_2d(), params: [texel, 0.00025, 1.0, if self.palms_geom && self.enabled { 1.0 } else { 0.0 }] }));
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("veg stin"),
                 color_attachments: &[],
@@ -428,7 +437,7 @@ impl VegRenderer {
             }
             self.last_sun = sun;
         } else if !sun_up {
-            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: Mat4::IDENTITY.to_cols_array_2d(), params: [1.0, 0.0, 0.0, 0.0] }));
+            queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&ShadowU { vp: Mat4::IDENTITY.to_cols_array_2d(), params: [1.0, 0.0, 0.0, if self.palms_geom && self.enabled { 1.0 } else { 0.0 }] }));
             self.last_sun = Vec3::ZERO;
         }
         // hlavní průchod

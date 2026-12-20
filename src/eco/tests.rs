@@ -273,7 +273,7 @@ fn geometrie_rostlin_rozpocet() {
     let mut total = [0usize; 3];
     let t0 = std::time::Instant::now();
     for s in &f.species {
-        if !s.form.kind.is_instance() || s.form.kind == FormKind::Palm {
+        if !s.form.kind.is_instance() {
             continue;
         }
         let h = (s.form.height_m.0 + s.form.height_m.1) * 0.5;
@@ -293,4 +293,14 @@ fn geometrie_rostlin_rozpocet() {
     }
     println!("celkem prototypu: {:?} trojuhelniku, {:.2} s", total, t0.elapsed().as_secs_f32());
     assert!(t0.elapsed().as_secs_f32() < 20.0);
+}
+
+#[test]
+#[ignore]
+fn vypis_palmy() {
+    let f = flora();
+    let v = place_vegetation(&Terrain::generate(7, 1024.0, 2048), f, 7);
+    for p in v.palms(f).iter().take(5) {
+        println!("palma {:?} h {} lean {:?}", p.base, p.height, p.lean);
+    }
 }

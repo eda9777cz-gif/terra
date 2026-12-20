@@ -320,6 +320,8 @@ fn tracePalms(ro: vec3f, rd: vec3f, tmax: f32, shadow: bool) -> vec3f {
 
 // stín od palem: listy propouštějí část světla
 fn palmShadow(p: vec3f, L: vec3f) -> f32 {
+  // palmy jako geometrie: stín dává stínová mapa vegetace
+  if (su.params.w > 0.5) { return 1.0; }
   let h = tracePalms(p, L, 120.0, true);
   if (h.x < 0.0) { return 1.0; }
   if (h.y > 1.5 && h.y < 2.5) { return 0.22; }
@@ -1162,7 +1164,8 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   let tt = traceTerrain(ro, rd, tmax);
   var tlim = tmax;
   if (tt > 0.0) { tlim = tt; }
-  let tp = tracePalms(ro, rd, min(tlim, 900.0), false);
+  var tp = vec3f(-1.0, 0.0, 0.0);
+  if (su.params.w < 0.5) { tp = tracePalms(ro, rd, min(tlim, 900.0), false); }
   var tnear = min(tlim, 900.0);
   if (tp.x > 0.0) { tnear = tp.x; }
   let tq = tracePlants(ro, rd, tnear, false);

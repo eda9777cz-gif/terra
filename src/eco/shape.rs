@@ -18,6 +18,7 @@ pub const MAT_BARK: u32 = 0;
 pub const MAT_LEAF: u32 = 1;
 pub const MAT_DEAD: u32 = 2;
 pub const MAT_ROOT: u32 = 3;
+pub const MAT_FRUIT: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
@@ -219,7 +220,7 @@ impl Lod {
 pub fn generate_lods(sp: &Species, forms: &FormsFile, seed: u64, height: f32, crown: f32, trunk_r: f32) -> [PlantMesh; 3] {
     let mut rng = Rng::new(seed ^ 0xA5A5_1234);
     let skeleton = match sp.form.kind {
-        FormKind::Pandan => None,
+        FormKind::Pandan | FormKind::Palm => None,
         FormKind::Shrub => Some(colonize(sp, forms, &mut rng, height, crown, true)),
         _ if sp.form.architecture == "Aubréville" => Some(tiered(&mut rng, height, crown)),
         _ => Some(colonize(sp, forms, &mut rng, height, crown, false)),
@@ -241,6 +242,7 @@ pub fn generate_lods(sp: &Species, forms: &FormsFile, seed: u64, height: f32, cr
                     stilt_roots(&mut m, forms, &mut r2, height, crown, trunk_r, lod);
                 }
             }
+            _ if sp.form.kind == FormKind::Palm => palm(&mut m, sp, forms, &mut r2, height, crown, trunk_r, lod),
             _ => pandan(&mut m, sp, forms, &mut r2, height, crown, trunk_r, lod),
         }
         m
@@ -665,6 +667,150 @@ fn pandan(m: &mut PlantMesh, sp: &Species, forms: &FormsFile, rng: &mut Rng, hei
         let r = trunk_r * (0.18 + 0.1 * rng.f());
         m.tube(start, mid, r, r * 0.95, lod.sides(r), MAT_ROOT, rng.f(), (0.7, 0.6));
         m.tube(mid, foot, r * 0.95, r * 0.85, lod.sides(r), MAT_ROOT, rng.f(), (0.6, 0.45));
+    }
+}
+
+
+/// Elipsoid (plod) jako hrubá UV koule.
+fn blob(m: &mut PlantMesh, c: Vec3, r: Vec3, mat: u32, var: f32, ao: f32, rows: u32) {
+    let cols = rows * 2;
+    let b = m.verts.len() as u32;
+    for i in 0..=rows {
+        let th = std::f32::consts::PI * i as f32 / rows as f32;
+        for j in 0..cols {
+            let ph = std::f32::consts::TAU * j as f32 / cols as f32;
+            let n = Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+            m.push(c + n * r, n / r, pack(mat, var, ao), 0.0);
+        }
+    }
+    for i in 0..rows {
+        for j in 0..cols {
+            let j1 = (j + 1) % cols;
+            let (a, bb, cc, d) = (b + i * cols + j, b + i * cols + j1, b + (i + 1) * cols + j, b + (i + 1) * cols + j1);
+            m.idx.extend_from_slice(&[a, cc, bb, bb, cc, d]);
+        }
+    }
+}
+
+/// Kokosová palma: prstencovaný kmen se zesílenou bází, koruna zpeřených listů s lístky,
+/// suché visící listy a trs ořechů. Kmen je ve vlastních souřadnicích rovný; náklon (kvadratický,
+/// stejně jako SDF a kolize) dodá shader podle instance.
+#[allow(clippy::too_many_arguments)]
+fn palm(m: &mut PlantMesh, sp: &Species, forms: &FormsFile, rng: &mut Rng, height: f32, crown: f32, trunk_r: f32, lod: Lod) {
+    let pg = &forms.palm;
+    // kmen: segmenty po prstencích (listové jizvy), báze rozšířená, vrchol užší
+    let segs = match lod {
+        Lod::Full => 40,
+        Lod::Mid => 14,
+        Lod::Far => 6,
+    };
+    let taper = rng.range(pg.taper);
+    let ring = rng.range(pg.ring_spacing_m);
+    let radius_at = |y: f32| {
+        let t = y / height;
+        let bole = 1.0 + 0.45 * (-y / 0.6).exp(); // rozšířená báze
+        trunk_r * (1.0 - taper * t) * bole
+    };
+    let wob = Vec3::new(rng.f() - 0.5, 0.0, rng.f() - 0.5) * 0.03 * height;
+    let axis = |y: f32| Vec3::new(0.0, y, 0.0) + wob * (std::f32::consts::PI * y / height).sin();
+    let sides = lod.sides(trunk_r).max(5) + if lod == Lod::Full { 4 } else { 0 };
+    for k in 0..segs {
+        let y0 = height * k as f32 / segs as f32;
+        let y1 = height * (k + 1) as f32 / segs as f32;
+        // tmavší rýhy prstenců: okluze podle fáze prstence
+        let ph0 = (y0 / ring).fract();
+        let ph1 = (y1 / ring).fract();
+        let ao0 = 0.6 + 0.4 * (std::f32::consts::PI * ph0).sin();
+        let ao1 = 0.6 + 0.4 * (std::f32::consts::PI * ph1).sin();
+        m.tube(axis(y0), axis(y1), radius_at(y0), radius_at(y1), sides, MAT_BARK, 0.4 + 0.2 * rng.f(), (ao0, ao1));
+    }
+    let top = axis(height);
+    // listy: mladé vzhůru, staré do stran a dolů; rotace po spirále (fylotaxe 137,5°)
+    let n_fronds = rng.range((pg.frond_count.0 as f32, pg.frond_count.1 as f32)) as u32;
+    let n_fronds = match lod {
+        Lod::Full | Lod::Mid => n_fronds,
+        Lod::Far => (n_fronds / 2).max(8),
+    };
+    let lf_scale = (crown / ((sp.form.crown_radius_m.0 + sp.form.crown_radius_m.1) * 0.5).max(0.5)).clamp(0.7, 1.3);
+    let per_side = match lod {
+        Lod::Full => rng.range((pg.leaflets_per_side.0 as f32, pg.leaflets_per_side.1 as f32)) as u32 * 2 / 3,
+        Lod::Mid => 22,
+        Lod::Far => 7,
+    };
+    let leaflet_area_k = ((pg.leaflets_per_side.0 as f32 * 0.66) / per_side as f32).sqrt();
+    let mut ang = rng.f() * std::f32::consts::TAU;
+    for f in 0..n_fronds {
+        ang += 2.39996;
+        let age = f as f32 / n_fronds as f32; // 0 = nejmladší
+        let elev = 1.1 - 1.5 * age + (rng.f() - 0.5) * 0.25; // rad nad vodorovnou
+        let dir0 = Vec3::new(ang.cos() * elev.cos(), elev.sin(), ang.sin() * elev.cos()).normalize();
+        let len = rng.range(pg.frond_length_m) * lf_scale * (0.75 + 0.25 * (1.0 - (age - 0.3).abs()));
+        let droop = rng.range(pg.frond_droop) * (0.6 + 0.8 * age);
+        let side = Vec3::new(-ang.sin(), 0.0, ang.cos());
+        // vřeteno listu jako lomená čára s prověšením
+        let rs = match lod {
+            Lod::Full => 10,
+            Lod::Mid => 6,
+            Lod::Far => 4,
+        };
+        let mut pts = Vec::with_capacity(rs + 1);
+        for i in 0..=rs {
+            let t = i as f32 / rs as f32;
+            pts.push(top + dir0 * (len * t) - Vec3::Y * (droop * len * t * t));
+        }
+        let pet_r = 0.05 * lf_scale;
+        if lod != Lod::Far {
+            for i in 0..rs {
+                let t = i as f32 / rs as f32;
+                m.tube(pts[i], pts[i + 1], pet_r * (1.0 - 0.8 * t), pet_r * (1.0 - 0.8 * (t + 1.0 / rs as f32)), 4, MAT_LEAF, 0.3, (0.6, 0.8));
+            }
+        }
+        // lístky: od 20 % délky vřetene, nejdelší uprostřed, visí dolů do V
+        let start = 0.15;
+        for k in 0..per_side {
+            let t = start + (1.0 - start) * (k as f32 + 0.5) / per_side as f32;
+            let fi = t * rs as f32;
+            let i0 = (fi as usize).min(rs - 1);
+            let ft = fi - i0 as f32;
+            let p = pts[i0].lerp(pts[i0 + 1], ft);
+            let tang = (pts[i0 + 1] - pts[i0]).normalize_or_zero();
+            let ll = (0.95 * (std::f32::consts::PI * (t - 0.05).clamp(0.0, 1.0)).sin().max(0.15) * len / 5.0).max(0.12) * if lod == Lod::Full { 1.0 } else { 1.1 };
+            let lw = 0.035 * lf_scale * leaflet_area_k;
+            let var = leaf_var(rng, 0.6 + 0.4 * (1.0 - age));
+            let dead = age > 0.92 && rng.f() < 0.5;
+            for sgn in [-1.0f32, 1.0] {
+                let sdir = (side * sgn * 0.8 + tang * 0.45 - Vec3::Y * (0.25 + 0.3 * age)).normalize_or_zero();
+                let up = tang.cross(sdir).normalize_or_zero();
+                let up = if up.y < 0.0 { -up } else { up };
+                m.leaf(LeafKind::Linear, p, sdir, up, ll, lw, 0.35 + 0.2 * rng.f(), 0.35, 2, if dead { MAT_DEAD } else { MAT_LEAF }, var, 0.5 + 0.5 * (1.0 - age));
+            }
+        }
+    }
+    // suché listy visící podél kmene
+    let dead_n = match lod {
+        Lod::Full => 2 + (rng.f() * 3.0) as u32,
+        Lod::Mid => 2,
+        Lod::Far => 1,
+    };
+    let dfrac = rng.range(pg.frond_dead_frac);
+    for k in 0..dead_n {
+        if rng.f() > dfrac * 6.0 {
+            continue;
+        }
+        let a = rng.f() * std::f32::consts::TAU + k as f32;
+        let dir = Vec3::new(a.cos() * 0.25, -1.0, a.sin() * 0.25).normalize();
+        let len = rng.range(pg.frond_length_m) * 0.6 * lf_scale;
+        m.leaf(LeafKind::Sword, top - Vec3::Y * 0.2, dir, Vec3::new(a.cos(), 0.0, a.sin()), len, 0.35 * lf_scale, 0.0, 0.5, 3, MAT_DEAD, rng.f(), 0.5);
+    }
+    // trs ořechů pod korunou
+    if lod != Lod::Far {
+        let nuts = 4 + (rng.f() * 8.0) as u32;
+        for k in 0..nuts {
+            let a = k as f32 * 2.39996 + rng.f();
+            let r = 0.25 + 0.15 * rng.f();
+            let c = top + Vec3::new(a.cos() * r, -0.35 - 0.25 * rng.f(), a.sin() * r);
+            blob(m, c, Vec3::new(0.1, 0.13, 0.1), MAT_FRUIT, rng.f(), 0.5, if lod == Lod::Full { 5 } else { 3 });
+        }
     }
 }
 
