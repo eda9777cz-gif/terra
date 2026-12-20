@@ -5,6 +5,37 @@
 @group(0) @binding(3) var<storage, read> eye: array<f32, 4>;
 // lokální vybělení pigmentu čípků (retina.wgsl) – paobrazy
 @group(0) @binding(4) var retina: texture_2d<f32>;
+// rozptyl v oku (bloom pyramida, polovina a čtvrtina rozlišení)
+@group(0) @binding(5) var bloomTex: texture_2d<f32>;
+@group(0) @binding(6) var bloomLo: texture_2d<f32>;
+
+// Odlesky (lens flare): odrazy jasných zdrojů mezi plochami optiky leží na přímce přes střed obrazu
+// (zrcadlově převrácené), s barevnou vadou; prstenec (halo) od clony. Oko samo má jen slabé odrazy
+// Purkyňových obrázků, proto jsou odlesky jemné.
+fn flare(uv: vec2f, thr: f32, aspect: f32) -> vec3f {
+  let fuv = vec2f(1.0) - uv;
+  let gv = (vec2f(0.5) - fuv) * 0.42;
+  var acc = vec3f(0.0);
+  let ca = vec3f(-0.012, 0.0, 0.012);
+  for (var i = 0; i < 5; i++) {
+    let o = fuv + gv * f32(i);
+    let w = pow(1.0 - min(length(vec2f(0.5) - o) / 0.7071, 1.0), 8.0);
+    var s = vec3f(0.0);
+    let dir = normalize(gv + vec2f(1e-5));
+    s.r = textureSampleLevel(bloomLo, samp, o + dir * ca.r, 0.0).r;
+    s.g = textureSampleLevel(bloomLo, samp, o, 0.0).g;
+    s.b = textureSampleLevel(bloomLo, samp, o + dir * ca.b, 0.0).b;
+    // každý odraz jinak zbarvený (antireflexní vrstvy)
+    let tint = array<vec3f, 5>(vec3f(1.0, 0.8, 0.5), vec3f(0.5, 0.8, 1.0), vec3f(0.7, 1.0, 0.6), vec3f(1.0, 0.6, 0.8), vec3f(0.6, 0.7, 1.0));
+    acc += max(s - vec3f(thr), vec3f(0.0)) * w * tint[i];
+  }
+  // halo: prstenec ve stálé vzdálenosti od středu
+  let hv = normalize((vec2f(0.5) - fuv) * vec2f(aspect, 1.0) + vec2f(1e-5)) / vec2f(aspect, 1.0) * 0.38;
+  let ho = fuv + hv;
+  let hw = pow(1.0 - min(length(vec2f(0.5) - ho) / 0.7071, 1.0), 4.0);
+  acc += max(textureSampleLevel(bloomLo, samp, ho, 0.0).rgb - vec3f(thr), vec3f(0.0)) * hw * vec3f(0.9, 0.85, 1.0) * 0.6;
+  return acc;
+}
 
 fn aces(x: vec3f) -> vec3f {
   let a = 2.51;
@@ -55,6 +86,24 @@ fn fs(in: VSOut) -> @location(0) vec4f {
           sl = max(sl, luminance(textureSampleLevel(hist, samp, uvs + o, 0.0).rgb));
         }
         vis = clamp(sl / 25000.0, 0.0, 1.0);
+        // odlesky optiky od slunce: série zrcadlených obrázků clony (šestiúhelníky) na přímce slunce–střed
+        if (vis > 0.01) {
+          let Esun = luminance(g.sun_e.rgb) * vis;
+          let ax = vec2f(0.5) - uvs;
+          let ks = array<f32, 6>(0.45, 0.78, 1.15, 1.45, 1.75, 2.3);
+          let rs = array<f32, 6>(0.035, 0.018, 0.06, 0.012, 0.09, 0.05);
+          let tints = array<vec3f, 6>(vec3f(1.0, 0.7, 0.35), vec3f(0.4, 0.9, 0.6), vec3f(0.45, 0.6, 1.0),
+                                      vec3f(1.0, 0.5, 0.7), vec3f(0.6, 0.8, 1.0), vec3f(1.0, 0.85, 0.6));
+          for (var i = 0; i < 6; i++) {
+            let gp = uvs + ax * ks[i];
+            var q = (in.uv - gp) * vec2f(aspect, 1.0);
+            // šestiúhelník (6 lamel clony)
+            let an = atan2(q.y, q.x);
+            let hexr = length(q) * cos(fract(an / 1.0472 + 0.5) * 1.0472 - 0.5236) / 0.866;
+            let disk = smoothstep(rs[i], rs[i] * 0.8, hexr) * (0.6 + 0.4 * smoothstep(0.0, rs[i], hexr));
+            c += tints[i] * disk * Esun * 0.03 * (pupil / 4.0);
+          }
+        }
       }
     }
     let cosA = dot(rd, Ls);
@@ -68,6 +117,12 @@ fn fs(in: VSOut) -> @location(0) vec4f {
     let veil = 10.0 * E / (theta * theta) * rays * (pupil / 4.0);
     c += normalize(g.sun_e.rgb + vec3f(1e-6)) * veil * 0.577 * min(1.0, 3.0 / max(theta, 1.0));
   }
+
+  // bloom: slabý široký rozptyl (≈4 % energie), zachovává celkový jas
+  let bl = textureSampleLevel(bloomTex, samp, in.uv, 0.0).rgb;
+  c = mix(c, bl, 0.045);
+  // odlesky jen od extrémně jasných zdrojů (slunce, odlesk slunce na vodě)
+  c += flare(in.uv, 12000.0, aspect) * 0.01;
 
   // paobraz: lokálně vybělené čípky reagují slaběji (normováno průměrným vybělením, takže
   // rovnoměrné denní vybělení obraz neztmaví – to řeší adaptace); kanály zvlášť -> doplňkové barvy

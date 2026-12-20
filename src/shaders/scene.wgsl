@@ -81,6 +81,42 @@ fn shadowPcf(c: vec4f, layer: i32, bias: f32) -> f32 {
   return s / 9.0;
 }
 
+// Měkké stíny s fyzikálním polostínem (PCSS, Fernando 2005): průměrná hloubka blokujících listů ->
+// šířka polostínu = vzdálenost listu nad povrchem × úhlový průměr Slunce (0,53°, tan = 0,00925).
+// Mezery v listí tak vrhají kulaté „sluneční prasátka“, blízko kmene jsou stíny ostré, od koruny měkké.
+var<private> gPix: vec2f;
+// prokládaný gradientní šum (Jimenez 2014) posouvaný po snímcích – TAA ho zprůměruje
+fn ign(k: f32) -> f32 {
+  let p = gPix + vec2f(5.588238, 3.1416) * (g.world.w + k * 17.0);
+  return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+fn shadowPcss(c: vec4f, uv: vec2f, bias: f32) -> f32 {
+  let dims = vec2f(textureDimensions(shadowTex));
+  let texel = su.p1.x;            // m na texel
+  let zr = c.z - bias;
+  let rot = ign(3.0) * 6.2832;
+  // hledání blokujících (do ~25 cm)
+  var bsum = 0.0;
+  var bn = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let a = f32(i) * 2.39996 + rot;
+    let r = sqrt((f32(i) + 0.5) / 8.0) * 7.0;
+    let q = vec2i((uv + vec2f(cos(a), sin(a)) * r / dims) * dims);
+    let d = textureLoad(shadowTex, clamp(q, vec2i(0), vec2i(dims) - 1), 1, 0);
+    if (d < zr) { bsum += d; bn += 1.0; }
+  }
+  if (bn < 0.5) { return 1.0; }
+  let dz = (zr - bsum / bn) * 699.0;                 // m mezi listem a povrchem
+  let rad = clamp(dz * 0.00925 * 0.5 / texel, 0.8, 9.0); // poloměr polostínu v texelech
+  var s = 0.0;
+  for (var i = 0; i < 12; i++) {
+    let a = f32(i) * 2.39996 + rot;
+    let r = sqrt((f32(i) + 0.5) / 12.0) * rad;
+    s += textureSampleCompareLevel(shadowTex, shadowSamp, uv + vec2f(cos(a), sin(a)) * r / dims, 1, zr);
+  }
+  return s / 12.0;
+}
+
 // stín od vegetace: blízká kaskáda (texel ~3,5 cm), jinak ostrovní (0,5 m); listí propouští část světla
 fn vegShadow(p: vec3f) -> f32 {
   if (su.p0.z < 0.5) { return 1.0; }
@@ -88,7 +124,7 @@ fn vegShadow(p: vec3f) -> f32 {
   let c1 = su.vp1 * vec4f(p, 1.0);
   let uv1 = c1.xy * vec2f(0.5, -0.5) + 0.5;
   if (su.p1.z > 0.5 && all(uv1 > vec2f(0.02)) && all(uv1 < vec2f(0.98)) && c1.z < 1.0) {
-    lit = shadowPcf(c1, 1, su.p1.y);
+    lit = shadowPcss(c1, uv1, su.p1.y);
     // plynulý přechod ke vzdálené kaskádě u okraje
     let edge = smoothstep(0.85, 0.98, max(abs(uv1.x - 0.5), abs(uv1.y - 0.5)) * 2.0);
     if (edge > 0.0) {
@@ -1227,6 +1263,66 @@ fn caustics(xz: vec2f) -> f32 {
   return 0.7 + 1.3 * c;
 }
 
+// ---------------------------------------------------------------- globální osvětlení
+// Trasované difuzní osvětlení (1 odraz): paprsky rozložené podle kosinu nad normálou. Každý paprsek
+// se trasuje výškovou mapou terénu; zásah = světlo odražené osvětleným terénem (písek, tráva),
+// únik = skutečný jas oblohy v tom směru (sky-view LUT). Zakrytí korunami stromů se odhaduje ze stínové
+// mapy (bod pod povrchem listí viděným od Slunce). Šum mezi pixely a snímky zprůměruje TAA.
+fn giAlbedo(q: vec2f) -> vec3f {
+  let gc = textureSampleLevel(groundTex, skySamp, q / g.world.x + 0.5, 0.0);
+  let rk = terr(q).y;
+  var a = mix(vec3f(0.50, 0.43, 0.32), vec3f(0.30, 0.29, 0.27), rk);
+  a = mix(a, vec3f(0.10, 0.14, 0.05), clamp(gc.r + gc.g * 0.7, 0.0, 1.0) * 0.8);
+  return a;
+}
+fn canopyAt(q: vec3f) -> f32 {
+  if (su.p0.z < 0.5) { return 1.0; }
+  let c0 = su.vp0 * vec4f(q, 1.0);
+  let uv0 = c0.xy * vec2f(0.5, -0.5) + 0.5;
+  if (any(uv0 < vec2f(0.0)) || any(uv0 > vec2f(1.0)) || c0.z > 1.0) { return 1.0; }
+  return textureSampleCompareLevel(shadowTex, shadowSamp, uv0, 0, c0.z - 0.0006);
+}
+fn giIrradiance(p: vec3f, n: vec3f, nrays: i32) -> vec3f {
+  let L = g.sun_dir.xyz;
+  var tg = normalize(cross(n, select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(n.z) > 0.8)));
+  let bt = cross(n, tg);
+  var E = vec3f(0.0);
+  let r0 = ign(0.0);
+  let r1 = ign(1.0);
+  let csP = cloudShadow(p);
+  for (var k = 0; k < nrays; k++) {
+    let u = fract(r0 + (f32(k) + 0.5) / f32(nrays));
+    let phi = fract(r1 + f32(k) * 0.618034) * 6.2832;
+    let sr = sqrt(u);
+    let d = normalize(tg * (cos(phi) * sr) + bt * (sin(phi) * sr) + n * sqrt(max(1.0 - u, 0.0)));
+    var t = 0.15;
+    var hit = false;
+    var trans = 1.0;
+    for (var i = 0; i < 18; i++) {
+      let q = p + d * t;
+      if (q.y > TERRAIN_TOP) { break; }
+      let h = q.y - th(q.xz);
+      if (h < 0.0) { hit = true; break; }
+      // koruny stromů: pod povrchem listí (viditelným od Slunce) a nad zemí
+      if (h > 1.2 && (i & 3) == 1 && trans > 0.2) { trans *= mix(0.35, 1.0, canopyAt(q)); }
+      t += max(h * 0.6, 0.2 + t * 0.18);
+      if (t > 60.0) { break; }
+    }
+    if (hit) {
+      let q = p + d * t;
+      let nq = tnormal(q.xz);
+      let lit = max(dot(nq, L), 0.0) * csP * vegShadow(q + nq * 0.1);
+      E += giAlbedo(q.xz) / PI * (g.sun_e.rgb * lit + g.sky_amb.rgb * 0.7) * trans;
+    } else {
+      // listí propustí a rozptýlí část světla (zelený nádech)
+      let sk = skyBase(vec3f(d.x, max(d.y, 0.0), d.z));
+      E += mix(g.sun_e.rgb * vec3f(0.05, 0.08, 0.025) / PI, sk, trans);
+    }
+  }
+  // kosinové vzorkování: E = π · průměr jasu
+  return E * (PI / f32(nrays));
+}
+
 fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let tr = terr(p.xz);
   let rock = tr.y;
@@ -1374,7 +1470,13 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     ambE *= exp(-(W_ABS + W_SCA) * dpt * 1.6);
   }
   let bounce = g.sun_e.rgb * 0.06 * max(n.y, 0.0) * vec3f(0.8, 0.7, 0.55) * (1.0 - g.sky_amb.w * 0.5);
-  var col = albedo / PI * (sunE * ndl + moonE + (ambE * (0.55 + 0.45 * n.y) + bounce) * ao);
+  var amb = (ambE * (0.55 + 0.45 * n.y) + bounce) * ao;
+  if (!under && camdN < 400.0) {
+    // trasované GI zblízka, do dálky plynulý přechod na odhad
+    let gi = giIrradiance(p + n * 0.04, n, select(3, 5, camdN < 60.0)) * clamp(0.6 + ao * 0.4, 0.0, 1.0);
+    amb = mix(gi, amb, smoothstep(250.0, 400.0, camdN));
+  }
+  var col = albedo / PI * (sunE * ndl + moonE + amb);
   // lesk mokrého písku a kamene (GGX, F0 = 0.02 vodní film)
   let rough = mix(0.8, 0.18, wet);
   let h = normalize(L - rd);
@@ -1512,6 +1614,7 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
 // ---------------------------------------------------------------- hlavní
 @fragment
 fn fs(in: VSOut) -> @location(0) vec4f {
+  gPix = in.pos.xy;
   let px = in.pos.xy + g.res.zw;
   let ndc = vec2f(px.x / g.res.x * 2.0 - 1.0, 1.0 - px.y / g.res.y * 2.0);
   let tanf = g.cam_pos.w;

@@ -59,6 +59,8 @@ pub struct Renderer {
     scene_pipe: wgpu::RenderPipeline,
     taa_pipe: wgpu::RenderPipeline,
     post_pipe: wgpu::RenderPipeline,
+    bloom_down: wgpu::RenderPipeline,
+    bloom_up: wgpu::RenderPipeline,
     eye_pipe: wgpu::ComputePipeline,
     retina_pipe: wgpu::RenderPipeline,
     /// mapa vybělení sítnice (paobrazy), ping-pong
@@ -120,7 +122,14 @@ struct Targets {
     eye_bg: [wgpu::BindGroup; 2],
     post_bg: [wgpu::BindGroup; 2],
     retina_bg: [wgpu::BindGroup; 2],
+    // bloom: zmenšeniny (BL úrovní) a skládané úrovně
+    _bloom: Vec<wgpu::Texture>,
+    bloom_down_view: Vec<wgpu::TextureView>,
+    bloom_up_view: Vec<wgpu::TextureView>,
+    bloom_down_bg: Vec<wgpu::BindGroup>, // [0..1] = z historie (cur), pak úrovně 1..
+    bloom_up_bg: Vec<wgpu::BindGroup>,
 }
+const BL: usize = 6;
 
 fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
     let full = format!("{}\n{}", include_str!("shaders/common.wgsl"), src);
@@ -355,6 +364,9 @@ impl Renderer {
         });
         let taa_pipe = fs_pipeline(&device, "taa", &taa_mod, HDR_FORMAT);
         let post_pipe = fs_pipeline(&device, "post", &post_mod, out_format);
+        let bloom_mod = shader(&device, "bloom", include_str!("shaders/bloom.wgsl"));
+        let bloom_down = fs_pipeline_entry(&device, "bloom dolu", &bloom_mod, HDR_FORMAT, "fs_down");
+        let bloom_up = fs_pipeline_entry(&device, "bloom nahoru", &bloom_mod, HDR_FORMAT, "fs_up");
         let retina_mod = shader(&device, "sitnice", include_str!("shaders/retina.wgsl"));
         let retina_pipe = fs_pipeline(&device, "sitnice", &retina_mod, HDR_FORMAT);
         let retina = [0, 1].map(|_| {
@@ -579,6 +591,8 @@ impl Renderer {
             scene_pipe,
             taa_pipe,
             post_pipe,
+            bloom_down,
+            bloom_up,
             eye_pipe,
             retina_pipe,
             retina_view,
@@ -686,6 +700,47 @@ impl Renderer {
                 ],
             })
         });
+        // bloom pyramida: úroveň k má rozměr w/2^(k+1)
+        let mut bloom = Vec::new();
+        for k in 0..(2 * BL) {
+            let lv = (k % BL) as u32 + 1;
+            bloom.push(d.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bloom"),
+                size: wgpu::Extent3d { width: (w >> lv).max(1), height: (h >> lv).max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            }));
+        }
+        let bloom_down_view: Vec<_> = (0..BL).map(|k| bloom[k].create_view(&Default::default())).collect();
+        let bloom_up_view: Vec<_> = (0..BL).map(|k| bloom[BL + k].create_view(&Default::default())).collect();
+        let bbg = |layout: &wgpu::BindGroupLayout, a: &wgpu::TextureView, b: &wgpu::TextureView| {
+            let up = !std::ptr::eq(a, b);
+            let mut e = vec![
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ];
+            if up {
+                e.push(wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) });
+            }
+            d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("bloom"), layout, entries: &e })
+        };
+        let dl = self.bloom_down.get_bind_group_layout(0);
+        let ul = self.bloom_up.get_bind_group_layout(0);
+        let mut bloom_down_bg = vec![bbg(&dl, &hist_view[0], &hist_view[0]), bbg(&dl, &hist_view[1], &hist_view[1])];
+        for k in 1..BL {
+            bloom_down_bg.push(bbg(&dl, &bloom_down_view[k - 1], &bloom_down_view[k - 1]));
+        }
+        // up[k] = down[k] + zvětšené up[k+1]; nejnižší skládaná úroveň bere down[BL-1]
+        let mut bloom_up_bg = Vec::new();
+        for k in 0..BL - 1 {
+            let lowv = if k + 1 == BL - 1 { &bloom_down_view[BL - 1] } else { &bloom_up_view[k + 1] };
+            bloom_up_bg.push(bbg(&ul, &bloom_down_view[k], lowv));
+        }
         let post_bg = [0usize, 1].map(|i| {
             d.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("post"),
@@ -696,6 +751,8 @@ impl Renderer {
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 3, resource: self.eye_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.retina_view[i]) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&bloom_up_view[0]) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&bloom_up_view[1]) },
                 ],
             })
         });
@@ -712,7 +769,7 @@ impl Renderer {
                 ],
             })
         });
-        self.targets = Some(Targets { w, h, _veg_tex: veg_tex, veg_view, _veg_depth: veg_depth, veg_depth_view, scene_g1, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg, retina_bg });
+        self.targets = Some(Targets { w, h, _veg_tex: veg_tex, veg_view, _veg_depth: veg_depth, veg_depth_view, scene_g1, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg, retina_bg, _bloom: bloom, bloom_down_view, bloom_up_view, bloom_down_bg, bloom_up_bg });
         self.reset = true;
     }
 
@@ -880,6 +937,13 @@ impl Renderer {
             cp.dispatch_workgroups(1, 1, 1);
         }
         pass(&mut enc, &self.retina_view[cur], &self.retina_pipe, &t.retina_bg[cur], None);
+        pass(&mut enc, &t.bloom_down_view[0], &self.bloom_down, &t.bloom_down_bg[cur], None);
+        for k in 1..BL {
+            pass(&mut enc, &t.bloom_down_view[k], &self.bloom_down, &t.bloom_down_bg[k + 1], None);
+        }
+        for k in (0..BL - 1).rev() {
+            pass(&mut enc, &t.bloom_up_view[k], &self.bloom_up, &t.bloom_up_bg[k], None);
+        }
         pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts(8));
         if let Some(tm) = timing {
             enc.resolve_query_set(&tm.qs, 0..12, &tm.resolve, 0);
