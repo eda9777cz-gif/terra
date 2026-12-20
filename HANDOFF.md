@@ -57,11 +57,12 @@ fotografiemi (dohledat v prohlížeči), vykreslení ostatních forem, růst v �
 kaskádové stíny (ostrov + okolí kamery), stíny mraků, kůra podle druhu, mořské trávy na dně, oko
 (paobrazy Rushton-Henry, oslnění Stiles-Holladay, víčka), tělo hráče v pohledu z 1. osoby (`src/body.rs`),
 stopy a krátery v písku se sesuvem (`src/sand.rs`), zrna písku zblízka, přikrčení, realistické rychlosti,
-návrh fauny (`docs/fauna.md`).
+fauna v1 – krab duch rohooký s norami (`src/fauna.rs`, `data/fauna/`, návrh dalších druhů `docs/fauna.md`).
 **Otevřené:** uživatel zatím neposlal měření výkonu na RTX 3060 s vegetací (konzole: `vegetace X ms`) –
 vyžádat a podle něj ladit LOD (engine má automatické zkracování LOD v `main.rs`). Další kroky podle
 `docs/VIZE.md`: fotorealistická kůže těla, stébla a mořské trávy pod hladinou (vyžaduje lom v rasteru),
-fyzika sypkého materiálu (DEM v okolí hráče), výroba nástrojů, fauna (krabi jako první),
+fyzika sypkého materiálu (DEM v okolí hráče), výroba nástrojů, další fauna (rak poustevník, krab palmový,
+mořští ptáci podle `docs/fauna.md`), stopy krabů v písku,
 ořez podle zakrytí (Hi-Z) pro vegetaci.
 
 **Závazná vize uživatele je v `docs/VIZE.md`** – přečti ji. Stav vegetace: stromy a keře se kreslí jako skutečná geometrie z růstu (`src/eco/shape.rs`, `src/veg.rs`,
