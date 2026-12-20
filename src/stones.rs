@@ -104,7 +104,9 @@ impl Stones {
         s.in_water = false;
     }
 
-    pub fn step(&mut self, dt: f32, terrain: &Terrain, eye: Vec3, fwd: Vec3, t: f32) {
+    /// Krok fyziky; vrací dopady do terénu (bod dotyku, poloměr kamene, energie J) pro deformaci písku.
+    pub fn step(&mut self, dt: f32, terrain: &Terrain, eye: Vec3, fwd: Vec3, t: f32) -> Vec<(Vec3, f32, f32)> {
+        let mut impacts = Vec::new();
         if let Some(c) = &mut self.charge {
             *c = (*c + dt / 1.2).min(1.0);
         }
@@ -170,6 +172,11 @@ impl Stones {
                 .normalize();
                 s.pos.y = h + s.radius;
                 let vn = s.vel.dot(n);
+                if vn < -0.8 {
+                    // dopad do písku: kinetická energie normálové složky -> kráter (zpracuje sand.rs)
+                    let mass = STONE_DENSITY * 4.0 / 3.0 * std::f32::consts::PI * s.radius.powi(3) * 0.79;
+                    impacts.push((s.pos - Vec3::Y * s.radius, s.radius, 0.5 * mass * vn * vn));
+                }
                 if vn < 0.0 {
                     let wet = smoothstep(0.3, -0.2, h);
                     let rest = 0.25 * (1.0 - wet); // písek pohltí většinu energie
@@ -192,6 +199,7 @@ impl Stones {
                 s.ang = Vec3::ZERO;
             }
         }
+        impacts
     }
 
     /// Data pro GPU: 2x vec4 na kámen (pozice + poloměr, kvaternion).

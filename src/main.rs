@@ -381,7 +381,10 @@ impl App {
             }
             self.world.step(step);
             let (eye, fwd) = (self.player.eye(), self.player.forward());
-            self.world.stones.step(step, &self.world.terrain, eye, fwd, self.time_s);
+            let impacts = self.world.stones.step(step, &self.world.terrain, eye, fwd, self.time_s);
+            for (p, r, e) in impacts {
+                self.world.sand.crater(&self.world.terrain, p, r, e, self.world.weather.wetness);
+            }
             self.world.sand.step(&self.world.terrain, step, 0.35);
             self.acc -= step;
         }

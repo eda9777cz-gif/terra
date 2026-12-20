@@ -11,7 +11,7 @@
 //! Reference: `docs/reference_vegetace.md`.
 
 use super::species::*;
-use glam::{Mat3, Vec3};
+use glam::Vec3;
 
 /// Materiál vrcholu (čte ho shader vegetace).
 pub const MAT_BARK: u32 = 0;
@@ -49,7 +49,10 @@ pub fn oct_encode(n: Vec3) -> u32 {
 pub struct PlantMesh {
     pub verts: Vec<Vertex>,
     pub idx: Vec<u32>,
+    /// výška a poloměr prototypu (pro budoucí LOD a ořez podle zakrytí)
+    #[allow(dead_code)]
     pub height: f32,
+    #[allow(dead_code)]
     pub radius: f32,
 }
 
@@ -844,14 +847,6 @@ fn stilt_roots(m: &mut PlantMesh, forms: &FormsFile, rng: &mut Rng, height: f32,
     }
 }
 
-/// Transformace instance (náklon kmene jako smyk, otočení kolem osy, měřítko).
-pub fn instance_matrix(rot: f32, scale: f32, lean: [f32; 2]) -> Mat3 {
-    let (s, c) = rot.sin_cos();
-    let r = Mat3::from_cols(Vec3::new(c, 0.0, -s), Vec3::Y, Vec3::new(s, 0.0, c));
-    // smyk: x' = x + lean.x * y
-    let shear = Mat3::from_cols(Vec3::X, Vec3::new(lean[0], 1.0, lean[1]), Vec3::Z);
-    shear * r * Mat3::from_diagonal(Vec3::splat(scale))
-}
 
 /// Prototyp trsu trávy v jednotkové velikosti (výška 1 m, poloměr trsu ~0,1 m): `blades` stébel
 /// s prohnutím a zúžením ke špičce. Shader trs zmenší podle druhu a pokryvu a ohne ve větru.

@@ -175,6 +175,53 @@ impl Sand {
         self.dirty = true;
     }
 
+    /// Kráter po dopadu kamene: objem vytlačeného písku ~ energie dopadu (penetrace do sypkého
+    /// prostředí roste zhruba s E^(1/3)); val kolem okraje, sesuv stěn.
+    pub fn crater(&mut self, terrain: &Terrain, at: Vec3, radius: f32, energy_j: f32, rain_wetness: f32) {
+        if terrain.rock_at(at.x, at.z) > 0.45 || terrain.height_at(at.x, at.z) < -0.05 {
+            return;
+        }
+        let moist = Self::moisture(terrain, at.x, at.z, rain_wetness);
+        let depth = (0.012 * energy_j.max(0.0).powf(1.0 / 3.0) * (1.0 - 0.6 * moist)).min(radius * 1.2);
+        if depth < 0.002 {
+            return;
+        }
+        let r = radius * 1.3 + depth;
+        let half = (N / 2) as i64;
+        let (cx0, cz0) = (((at.x - 2.0 * r) / CELL).floor() as i64, ((at.z - 2.0 * r) / CELL).floor() as i64);
+        let (cx1, cz1) = (((at.x + 2.0 * r) / CELL).ceil() as i64, ((at.z + 2.0 * r) / CELL).ceil() as i64);
+        let mut removed = 0.0;
+        let mut rim = Vec::new();
+        for cz in cz0..=cz1 {
+            for cx in cx0..=cx1 {
+                if (cx - self.center.0).abs() >= half - 1 || (cz - self.center.1).abs() >= half - 1 {
+                    continue;
+                }
+                let d = Vec2::new((cx as f32 + 0.5) * CELL - at.x, (cz as f32 + 0.5) * CELL - at.z).length() / r;
+                let i = Self::idx(cx, cz);
+                if d < 1.0 {
+                    let target = -depth * (1.0 - d * d);
+                    if self.h[i] > target {
+                        removed += self.h[i] - target;
+                        self.h[i] = target;
+                    }
+                } else if d < 1.8 {
+                    rim.push((i, 1.0 - (d - 1.0) / 0.8));
+                }
+                self.active.push((cx, cz));
+                self.dirty_rows[wrap(cz)] = true;
+            }
+        }
+        let ws: f32 = rim.iter().map(|r| r.1).sum();
+        if ws > 0.0 {
+            for (i, w) in rim {
+                self.h[i] += removed * 0.85 * w / ws;
+            }
+        }
+        self.relax(terrain, (cx0 - 2, cz0 - 2, cx1 + 2, cz1 + 2), rain_wetness, 6);
+        self.dirty = true;
+    }
+
     /// Sesuv: přebytek sklonu nad úhlem vnitřního tření se přesype k nižšímu sousedovi.
     fn relax(&mut self, terrain: &Terrain, (x0, z0, x1, z1): (i64, i64, i64, i64), rain: f32, iters: u32) {
         for _ in 0..iters {
@@ -271,6 +318,17 @@ mod tests {
             }
         }
         assert!(worst < TAN_REPOSE_DRY * 1.6, "nejstrmejsi sklon {worst}");
+        // kráter po dopadu kamene: větší energie = hlubší
+        let at2 = at + Vec3::new(1.0, 0.0, 0.0);
+        let mut s2 = Sand::new();
+        s2.recenter(at2);
+        s2.crater(&t, at2, 0.04, 2.0, 0.0);
+        let d1 = s2.h.iter().cloned().fold(0.0f32, f32::min);
+        let mut s3 = Sand::new();
+        s3.recenter(at2);
+        s3.crater(&t, at2, 0.04, 20.0, 0.0);
+        let d2 = s3.h.iter().cloned().fold(0.0f32, f32::min);
+        assert!(d1 < -0.002 && d2 < d1, "krater {d1} {d2}");
     }
 }
 
