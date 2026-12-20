@@ -11,6 +11,7 @@ mod fauna;
 mod sand;
 mod sandgpu;
 mod surf;
+mod watergpu;
 mod body;
 mod eco;
 mod felling;
@@ -217,30 +218,21 @@ fn headless(args: &Args) {
     }
     world.sand.recenter(pos);
     world.fauna.stamp_burrows(&mut world.sand, &world.terrain, pos);
-    // příboj: 12 s náběh simulace před snímkem
+    // příboj a písek: 12 s náběh simulací (GPU) před snímkem
     {
-        let w = &mut world;
-        for k in 0..720 {
-            w.surf.step(&w.terrain, &mut w.sand, pos, 88.0 + k as f32 / 60.0, 1.0 / 60.0, w.weather.wave_amp, w.weather.wetness);
-        }
-        log::info!("prilboj: aktivni {}", w.surf.active);
-        if std::env::var("TERRA_SURF_DEBUG").is_ok() {
-            let m = surf::M as u32;
-            let mut img = image::RgbaImage::new(m, m);
-            for (i, c) in w.surf.gpu.iter().enumerate() {
-                let px = [(c[0] * 400.0).min(255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, 255];
-                img.put_pixel(i as u32 % m, i as u32 / m, image::Rgba(px));
-            }
-            img.save("/tmp/surf_debug.png").ok();
-        }
-    }
-    {
-        // písek: razítka (stopy, nory) a ustálení sesuvem na GPU
         let w = &mut world;
         let sun_y = w.sky.sun_dir.y;
-        log::info!("pisek: {} razitek", w.sand.stamps.len());
-        for _ in 0..20 {
-            r.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
+        w.surf.step(&w.terrain, pos);
+        log::info!("prilboj: aktivni {}, pisek: {} razitek", w.surf.active, w.sand.stamps.len());
+        for k in 0..360 {
+            r.step_water(&mut w.surf, &w.sand, 88.0 + k as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0);
+            r.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
+            if k % 60 == 0 {
+                let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
+            }
+        }
+        if std::env::var("TERRA_SURF_DEBUG").is_ok() {
+            log::info!("voda: {:?}", r.surf_stats());
         }
         let (lo, hi, m) = r.sand_gpu.debug_stats(&r.device, &r.queue);
         log::info!("pisek GPU: vyska {:.3}..{:.3} m, prumerna vlhkost {:.2}", lo, hi, m);
@@ -287,10 +279,10 @@ fn headless(args: &Args) {
         }
         {
             let w = &mut world;
-            w.surf.step(&w.terrain, &mut w.sand, pos, 100.0 + i as f32 / 30.0, 1.0 / 30.0, w.weather.wave_amp, w.weather.wetness);
-            r.upload_surf(&w.surf);
+            w.surf.step(&w.terrain, pos);
+            r.step_water(&mut w.surf, &w.sand, 100.0 + i as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0);
             let sun_y = w.sky.sun_dir.y;
-            r.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
+            r.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
         }
         r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0, body.as_ref());
     }
@@ -511,7 +503,7 @@ impl App {
             }
             {
                 let w = &mut self.world;
-                w.surf.step(&w.terrain, &mut w.sand, self.player.pos, self.time_s, step, w.weather.wave_amp, w.weather.wetness);
+                w.surf.step(&w.terrain, self.player.pos);
             }
             let ps = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length();
             let sun_y = self.world.sky.sun_dir.y;
@@ -558,11 +550,11 @@ impl App {
         let night = self.world.sky.sun_dir.y < -0.05;
         body.append(&self.world.birds.mesh(cam.pos, night));
         let body = if body.idx.is_empty() { None } else { Some(body) };
-        g.renderer.upload_surf(&self.world.surf);
         {
             let w = &mut self.world;
             let sun_y = w.sky.sun_dir.y;
-            g.renderer.step_sand(&mut w.sand, &mut w.surf, &w.terrain, &w.weather, sun_y, dt);
+            g.renderer.step_water(&mut w.surf, &w.sand, self.time_s, w.weather.wave_amp, dt);
+            g.renderer.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, dt);
         }
         for f in self.felling.falling.iter_mut() {
             if !f.done || f.bounces < 99 {

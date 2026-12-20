@@ -1615,7 +1615,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     let bub = fbm2(p.xz * 3.5 + vec2f(tt * 0.12, -tt * 0.08), 4);
     let fine = noise2(p.xz * 22.0 + tt * 0.3);
     let lace = smoothstep(0.62 - simT.y * 0.5, 0.75 - simT.y * 0.4, bub * 0.75 + fine * 0.35);
-    let foamA = clamp(simT.y * 2.2, 0.0, 1.0) * mix(lace, 1.0, smoothstep(0.5, 0.9, simT.y));
+    let foamA = clamp(simT.y * 1.6 - 0.1, 0.0, 1.0) * mix(lace, 1.0, smoothstep(0.6, 0.95, simT.y));
     let foamE = sunE * max(L.y, 0.0) + g.sky_amb.rgb;
     fc = mix(fc, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamA * 0.92);
     col = mix(col, fc, film);
@@ -1738,7 +1738,7 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   // zvířený písek v příboji: voda zakalená, pískově hnědá (rozptyl na zrnech)
   if (swv > 0.0) {
     let turb = clamp(simS.w * 1.5 + simS.y * 0.3, 0.0, 1.0) * swv;
-    let sedT = exp(-path * 25.0 * turb);
+    let sedT = exp(-path * 10.0 * turb);
     let sedCol = vec3f(0.42, 0.36, 0.26) / PI * (g.sun_e.rgb * max(L.y, 0.0) * 0.6 + g.sky_amb.rgb);
     refr = mix(sedCol, refr, sedT);
   }

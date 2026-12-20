@@ -19,7 +19,6 @@ pub struct SandGpu {
     _a: wgpu::Texture,
     _b: wgpu::Texture,
     pub view_a: wgpu::TextureView,
-    bed_tex: wgpu::Texture,
     stamp_buf: wgpu::Buffer,
     /// uniformy pro 4 průchody (razítka, sesuv, sesuv, sesuv + vítr)
     ubuf: [wgpu::Buffer; 4],
@@ -30,7 +29,7 @@ pub struct SandGpu {
 }
 
 impl SandGpu {
-    pub fn new(device: &wgpu::Device, terrain_view: &wgpu::TextureView, surf_view: &wgpu::TextureView) -> SandGpu {
+    pub fn new(device: &wgpu::Device, terrain_view: &wgpu::TextureView, surf_view: &wgpu::TextureView, bed_view: &wgpu::TextureView) -> SandGpu {
         let mk = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -48,19 +47,6 @@ impl SandGpu {
         let b = mk("pisek b");
         let view_a = a.create_view(&Default::default());
         let view_b = b.create_view(&Default::default());
-        let m = crate::surf::M as u32;
-        let bed_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("zmeny dna"),
-            size: wgpu::Extent3d { width: m, height: m, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let bed_view = bed_tex.create_view(&Default::default());
         let stamp_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pisek razitka"),
             size: (MAX_STAMPS * std::mem::size_of::<Stamp>()) as u64,
@@ -122,7 +108,7 @@ impl SandGpu {
                     wgpu::BindGroupEntry { binding: 0, resource: ubuf[k].as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(terrain_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(surf_view) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&bed_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(bed_view) },
                     wgpu::BindGroupEntry { binding: 4, resource: stamp_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(s) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(d) },
@@ -130,7 +116,7 @@ impl SandGpu {
             })
         };
         let bg = [mkbg(0, &view_a, &view_b), mkbg(1, &view_b, &view_a), mkbg(2, &view_a, &view_b), mkbg(3, &view_b, &view_a)];
-        SandGpu { _a: a, _b: b, view_a, bed_tex, stamp_buf, ubuf, stamp_pipe, relax_pipe, bg }
+        SandGpu { _a: a, _b: b, view_a, stamp_buf, ubuf, stamp_pipe, relax_pipe, bg }
     }
 
     /// Jeden krok simulace (odešle vlastní příkazy).
@@ -140,7 +126,7 @@ impl SandGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         sand: &mut Sand,
-        surf: &mut crate::surf::Surf,
+        surf: &crate::surf::Surf,
         world_size: f32,
         terrain_n: f32,
         dt: f32,
@@ -158,20 +144,9 @@ impl SandGpu {
             queue.write_buffer(&self.stamp_buf, 0, bytemuck::cast_slice(&sand.stamps[..ns]));
         }
         sand.stamps.clear();
-        // změny dna od vody
-        let mut bed_apply = 0.0;
-        let mut bed_win = [0.0; 4];
-        if let Some((bc, data)) = surf.bed_gpu.take() {
-            let m = crate::surf::M as u32;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.bed_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(&data),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(m * 4), rows_per_image: Some(m) },
-                wgpu::Extent3d { width: m, height: m, depth_or_array_layers: 1 },
-            );
-            bed_apply = 1.0;
-            bed_win = [bc.0 as f32, bc.1 as f32, crate::surf::D, m as f32];
-        }
+        // změny dna od vody (simulace vody je zapisuje každý snímek do sdílené textury)
+        let bed_apply = if surf.active { 1.0 } else { 0.0 };
+        let bed_win = surf.uniform().window;
         let su = surf.uniform().window;
         let wd = [wind_dir.cos(), wind_dir.sin()];
         let base = SimU {
