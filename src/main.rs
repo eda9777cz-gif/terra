@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod body;
 mod eco;
 mod veg;
 mod gen;
@@ -39,6 +40,8 @@ struct Args {
     seed: u32,
     cam: Option<[f32; 5]>,
     frames: u32,
+    /// vykreslit tělo hráče (náhled pohledu z první osoby)
+    body: bool,
 }
 
 /// Limity zařízení: výchozí, ale větší buffery pro geometrii vegetace (až 1 GiB, pokud GPU dovolí).
@@ -52,7 +55,7 @@ fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { shot: None, w: 1280, h: 720, tod: 9.0, weather: 0, seed: 7, cam: None, frames: 24 };
+    let mut a = Args { shot: None, w: 1280, h: 720, tod: 9.0, weather: 0, seed: 7, cam: None, frames: 24, body: false };
     let v: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < v.len() {
@@ -65,6 +68,11 @@ fn parse_args() -> Args {
             "--weather" => a.weather = next.parse().unwrap_or(a.weather),
             "--seed" => a.seed = next.parse().unwrap_or(a.seed),
             "--frames" => a.frames = next.parse().unwrap_or(a.frames),
+            "--body" => {
+                a.body = true;
+                i += 1;
+                continue;
+            }
             "--cam" => {
                 let p: Vec<f32> = next.split(',').filter_map(|s| s.parse().ok()).collect();
                 if p.len() == 5 {
@@ -134,6 +142,8 @@ fn headless(args: &Args) {
             (p + Vec3::Y * 1.7, y, -0.08)
         }
     };
+    // náhled těla: kamera v očích hráče stojícího na terénu
+    let pos = if args.body { Vec3::new(pos.x, world.terrain.height_at(pos.x, pos.z).max(0.0) + 1.685, pos.z) } else { pos };
     let (_a, device, queue) = pollster::block_on(gpu(None));
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = Renderer::new(device, queue, fmt, &world);
@@ -154,7 +164,18 @@ fn headless(args: &Args) {
     let t0 = Instant::now();
     for i in 0..args.frames {
         world.step(1.0 / 30.0);
-        r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0);
+        let body = if args.body {
+            // náhled těla: hráč stojí na místě kamery (oči v její výšce) uprostřed kroku
+            let mut pl = Player::new(pos - Vec3::Y * 1.685, yaw);
+            pl.pitch = pitch;
+            pl.on_ground = true;
+            pl.vel = Vec3::new(yaw.sin(), 0.0, -yaw.cos()) * 1.4;
+            pl.step_phase = 1.1;
+            Some(body::build(&pl, &world.terrain, None, 0.0))
+        } else {
+            None
+        };
+        r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0, body.as_ref());
     }
     let bpr = (args.w * 4 + 255) / 256 * 256;
     let buf = r.device.create_buffer(&wgpu::BufferDescriptor {
@@ -317,7 +338,15 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let cam = Camera { pos: self.player.eye(), fwd: self.player.forward(), fov_y: FOV_Y.to_radians() };
-        g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt);
+        // tělo hráče v pohledu z první osoby (ve volném letu se nekreslí)
+        let body = if self.player.fly {
+            None
+        } else {
+            let st = &self.world.stones;
+            let held = st.held.map(|i| (st.list[i].pos, st.list[i].radius));
+            Some(body::build(&self.player, &self.world.terrain, held, st.charge.unwrap_or(0.0)))
+        };
+        g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt, body.as_ref());
         g.renderer.queue.present(frame);
         self.fps_t += dt;
         self.fps_n += 1;

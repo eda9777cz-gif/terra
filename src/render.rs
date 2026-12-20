@@ -668,6 +668,7 @@ impl Renderer {
         world: &crate::world::World,
         time_s: f32,
         dt: f32,
+        body: Option<&crate::eco::shape::PlantMesh>,
     ) {
         self.ensure_targets(out_w, out_h);
         let t = self.targets.as_ref().unwrap();
@@ -765,7 +766,7 @@ impl Renderer {
         self.sky_measured = sky_now && timing.is_some();
         // vegetace (stínová mapa + rasterizace) před scénou, se stejnou kamerou a jitterem
         let vp = crate::veg::VegRenderer::camera_matrix(cam.pos, f, u, tanf, aspect, jitter, t.w, t.h);
-        self.veg.encode(&self.queue, &mut enc, vp, cam.pos, sky.sun_dir, world.terrain.size, &t.veg_view, &t.veg_depth_view, &self.scene_bg, &self.veg_g1, ts(10));
+        self.veg.encode(&self.queue, &mut enc, vp, cam.pos, sky.sun_dir, world.terrain.size, &t.veg_view, &t.veg_depth_view, &self.scene_bg, &self.veg_g1, ts(10), body);
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scena"),

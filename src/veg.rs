@@ -84,6 +84,9 @@ pub struct VegRenderer {
     cur: ShadowU,
     pub shadow_sampler: wgpu::Sampler,
     pipe: wgpu::RenderPipeline,
+    body_slot: u32,
+    body_vbuf: wgpu::Buffer,
+    body_ibuf: wgpu::Buffer,
     grass_pipe: wgpu::RenderPipeline,
     grass_part: Part,
     /// zobrazovat stébla trávy kolem kamery
@@ -196,9 +199,15 @@ impl VegRenderer {
             insts.push(Inst { center: pos + lc + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r, proto });
             has_palms |= palm;
         }
-        if idata.is_empty() {
-            idata.extend_from_slice(&[[0.0; 4]; 7]);
-        }
+        // vyhrazený slot pro tělo hráče: jednotková transformace, bez větru (režim 2), barva kůže a oblečení
+        let body_slot = (idata.len() / 7) as u32;
+        idata.push([1.0, 0.0, 0.0, 0.0]);
+        idata.push([0.0, 1.0, 0.0, 0.0]);
+        idata.push([0.0, 0.0, 1.0, 0.0]);
+        idata.push([0.34, 0.2, 0.13, 0.35]); // opálená kůže (lineární RGB), průsvit
+        idata.push([0.11, 0.12, 0.14, 0.1]); // tmavé šortky / tílko
+        idata.push([0.0, 0.0, 1.0, 2.0]);
+        idata.push([0.0, 0.05, 0.0, 0.0]);
         log::info!(
             "vegetace (geometrie): {} prototypu, {} vrcholu, {} trojuhelniku, {} instanci, {:.2} s",
             parts.len(),
@@ -217,7 +226,7 @@ impl VegRenderer {
         let inst_buf = mk("veg instance", bytemuck::cast_slice(&idata), wgpu::BufferUsages::STORAGE);
         let vis_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("veg viditelne"),
-            size: ((insts.len().max(1) * 3) * 4) as u64,
+            size: ((insts.len().max(1) * 3 + 4) * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -348,6 +357,8 @@ impl VegRenderer {
             multiview_mask: None,
             cache: None,
         });
+        let body_vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("telo vrcholy"), size: 60_000 * 20, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let body_ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("telo indexy"), size: 180_000 * 4, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g2 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("veg g2"),
             layout: &l2,
@@ -386,6 +397,9 @@ impl VegRenderer {
             cur: ShadowU { vp0: Mat4::IDENTITY.to_cols_array_2d(), vp1: Mat4::IDENTITY.to_cols_array_2d(), p0: [1.0, 0.0, 0.0, 0.0], p1: [1.0, 0.0, 0.0, 0.0] },
             shadow_sampler,
             pipe,
+            body_slot,
+            body_vbuf,
+            body_ibuf,
             grass_pipe,
             grass_part,
             grass: true,
@@ -448,7 +462,17 @@ impl VegRenderer {
         g0: &wgpu::BindGroup,
         g1_veg: &wgpu::BindGroup,
         timestamps: Option<wgpu::RenderPassTimestampWrites>,
+        body: Option<&PlantMesh>,
     ) {
+        // tělo hráče: nahrát síť (do kapacity bufferu)
+        let mut body_idx = 0u32;
+        if let Some(b) = body {
+            if b.verts.len() <= 60_000 && b.idx.len() <= 180_000 && !b.idx.is_empty() {
+                queue.write_buffer(&self.body_vbuf, 0, bytemuck::cast_slice(&b.verts));
+                queue.write_buffer(&self.body_ibuf, 0, bytemuck::cast_slice(&b.idx));
+                body_idx = b.idx.len() as u32;
+            }
+        }
         // ořez: roviny jehlanu z matice (Gribb-Hartmann), reverse-Z -> blízká rovina je řádek 3 − řádek 2
         let m = vp.transpose();
         let rows = [m.x_axis, m.y_axis, m.z_axis, m.w_axis];
@@ -460,7 +484,7 @@ impl VegRenderer {
         let sun_up = sun.y > 0.02;
         let redo_shadow = self.enabled && sun_up && (sun - self.last_sun).length() > 0.0015;
         let (nvp, ncenter) = Self::near_matrix(sun, cam);
-        let redo_near = self.enabled && sun_up && ((ncenter - self.near_center).length() > 0.75 || (sun - self.near_sun).length() > 0.0008);
+        let redo_near = sun_up && (body.is_some() || (self.enabled && ((ncenter - self.near_center).length() > 0.75 || (sun - self.near_sun).length() > 0.0008)));
         for (i, it) in self.insts.iter().enumerate() {
             if redo_shadow {
                 shadow_lists[it.proto].push(i as u32);
@@ -506,9 +530,9 @@ impl VegRenderer {
                 }
             }
         }
-        if !vis.is_empty() {
-            queue.write_buffer(&self.vis_buf, 0, bytemuck::cast_slice(&vis));
-        }
+        let body_vis = vis.len() as u32;
+        vis.push(self.body_slot);
+        queue.write_buffer(&self.vis_buf, 0, bytemuck::cast_slice(&vis));
         queue.write_buffer(&self.veg_u, 0, bytemuck::bytes_of(&VegU { vp: vp.to_cols_array_2d(), cam: [cam.x, cam.y, cam.z, 0.0] }));
         let palms = if self.palms_geom && self.enabled { 1.0 } else { 0.0 };
         if !sun_up {
@@ -558,6 +582,11 @@ impl VegRenderer {
                 let part = &self.parts[*p][lod];
                 rp.draw_indexed(part.index_start..part.index_start + part.index_count, part.base_vertex, *start..*start + *count);
             }
+            if k == 1 && body_idx > 0 {
+                rp.set_vertex_buffer(0, self.body_vbuf.slice(..));
+                rp.set_index_buffer(self.body_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..body_idx, 0, body_vis..body_vis + 1);
+            }
         }
         queue.write_buffer(&self.shadow_u, 0, bytemuck::bytes_of(&self.cur));
         // hlavní průchod
@@ -593,6 +622,16 @@ impl VegRenderer {
                 tris += part.index_count as u64 / 3 * *count as u64;
                 n += *count as usize;
             }
+        }
+        // tělo hráče
+        if body_idx > 0 {
+            rp.set_pipeline(&self.pipe);
+            rp.set_bind_group(0, g0, &[]);
+            rp.set_bind_group(1, g1_veg, &[]);
+            rp.set_bind_group(2, &self.g2, &[]);
+            rp.set_vertex_buffer(0, self.body_vbuf.slice(..));
+            rp.set_index_buffer(self.body_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed(0..body_idx, 0, body_vis..body_vis + 1);
         }
         // stébla trávy kolem kamery
         if self.grass && self.enabled {

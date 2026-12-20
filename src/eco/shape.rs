@@ -19,6 +19,8 @@ pub const MAT_LEAF: u32 = 1;
 pub const MAT_DEAD: u32 = 2;
 pub const MAT_ROOT: u32 = 3;
 pub const MAT_FRUIT: u32 = 4;
+pub const MAT_SKIN: u32 = 5;
+pub const MAT_CLOTH: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
@@ -89,14 +91,14 @@ fn perp(d: Vec3) -> Vec3 {
 }
 
 impl PlantMesh {
-    fn push(&mut self, pos: Vec3, nrm: Vec3, packed: u32, t: f32) -> u32 {
+    pub(crate) fn push(&mut self, pos: Vec3, nrm: Vec3, packed: u32, t: f32) -> u32 {
         let tq = ((t.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 24;
         self.verts.push(Vertex { pos: pos.to_array(), nrm: oct_encode(nrm.try_normalize().unwrap_or(Vec3::Y)), packed: (packed & 0x00FF_FFFF) | tq });
         (self.verts.len() - 1) as u32
     }
 
     /// Zobecněný válec mezi dvěma body (prstence se `sides` vrcholy).
-    fn tube(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, sides: u32, mat: u32, var: f32, ao: (f32, f32)) {
+    pub(crate) fn tube(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, sides: u32, mat: u32, var: f32, ao: (f32, f32)) {
         let d = b - a;
         let len = d.length();
         if len < 1e-5 {
@@ -672,7 +674,7 @@ fn pandan(m: &mut PlantMesh, sp: &Species, forms: &FormsFile, rng: &mut Rng, hei
 
 
 /// Elipsoid (plod) jako hrubá UV koule.
-fn blob(m: &mut PlantMesh, c: Vec3, r: Vec3, mat: u32, var: f32, ao: f32, rows: u32) {
+pub(crate) fn blob(m: &mut PlantMesh, c: Vec3, r: Vec3, mat: u32, var: f32, ao: f32, rows: u32) {
     let cols = rows * 2;
     let b = m.verts.len() as u32;
     for i in 0..=rows {

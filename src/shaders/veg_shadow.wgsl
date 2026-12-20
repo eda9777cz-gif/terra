@@ -14,7 +14,7 @@ fn vs_shadow(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @buil
   let c2 = vinst[i * 7u + 2u];
   var wp = c0.xyz * pos.x + c1.xyz * pos.y + c2.xyz * pos.z + vec3f(c0.w, c1.w, c2.w);
   let e = vinst[i * 7u + 5u];
-  if (e.w > 0.5) {
+  if (e.w > 0.5 && e.w < 1.5) {
     let hy = max(wp.y - c1.w, 0.0);
     wp += vec3f(e.x, 0.0, e.y) * hy * hy / e.z;
   }

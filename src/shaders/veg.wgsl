@@ -45,7 +45,7 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   var wp = c0.xyz * v.pos.x + c1.xyz * v.pos.y + c2.xyz * v.pos.z + vec3f(c0.w, c1.w, c2.w);
   // palmy: kvadratický náklon kmene (shodný se SDF palmou a kolizí hráče)
   let e = vinst[i * 7u + 5u];
-  if (e.w > 0.5) {
+  if (e.w > 0.5 && e.w < 1.5) {
     let hy0 = max(wp.y - c1.w, 0.0);
     wp += vec3f(e.x, 0.0, e.y) * hy0 * hy0 / e.z;
   }
@@ -58,8 +58,9 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let tt = g.world.z;
   let ph = c0.w * 0.37 + c2.w * 0.21;
   let hy = max(wp.y - c1.w, 0.0);
+  let windk = select(1.0, 0.0, e.w > 1.5); // tělo hráče se ve větru neohýbá
   let gust = 0.6 + 0.3 * sin(tt * 1.1 + ph) + 0.15 * sin(tt * 2.7 + ph * 1.7) + 0.1 * sin(tt * 4.3 + ph * 0.6);
-  let bend = 0.00004 * wspd * wspd * hy * hy * gust;
+  let bend = 0.00004 * wspd * wspd * hy * hy * gust * windk;
   wp += wdir * bend - vec3f(0.0, bend * bend / max(hy, 0.5) * 0.5, 0.0);
   let mat = v.packed & 255u;
   if (mat == 1u || mat == 2u) {
@@ -161,6 +162,17 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = in.leaf.w;
     rough = mix(0.6, 0.25, in.bark.w);
     spec = 0.03 + 0.05 * in.bark.w;
+  } else if (in.mat == 5u) {
+    // kůže: barva podle instance, jemné póry a nerovnosti, podpovrchový rozptyl (zábal světla)
+    albedo = in.leaf.rgb * (0.92 + 0.12 * noise2(in.wp.xz * 80.0 + in.wp.y * 60.0));
+    trans = 0.0;
+    rough = 0.45;
+    spec = 0.028;
+  } else if (in.mat == 6u) {
+    // tkanina: vazba a vybledlá místa
+    albedo = in.bark.rgb * (0.85 + 0.25 * noise2(in.wp.xz * 120.0 + in.wp.y * 120.0));
+    rough = 0.95;
+    spec = 0.02;
   } else if (in.mat == 4u) {
     // kokosové ořechy: zelené až žlutohnědé, lesklé
     albedo = mix(vec3f(0.12, 0.16, 0.03), vec3f(0.30, 0.22, 0.06), in.var_ao.x);
@@ -192,6 +204,10 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   }
   let ao = in.var_ao.y;
   var direct = max(ndl, 0.0);
+  if (in.mat == 5u) {
+    // kůže: zábal světla (wrap lighting) jako náhrada podpovrchového rozptylu, načervenalý přechod
+    direct = max((ndl + 0.35) / 1.35, 0.0);
+  }
   // difuzní průsvit tenkého listu: světlo prošlé čepelí, zabarvené chlorofylem
   var transCol = vec3f(0.0);
   if (leaf) {

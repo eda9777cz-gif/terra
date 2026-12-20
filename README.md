@@ -29,7 +29,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | Klávesa | Akce |
 | --- | --- |
 | WASD, myš | pohyb, rozhlížení |
-| Shift | běh |
+| Shift | běh (chůze ~1,5 m/s, běh ~5,5 m/s) |
 | Mezerník | skok / plavání nahoru |
 | C nebo Ctrl | přikrčení (na zemi), dolů (plavání, let) |
 | E | zvednout kámen, na který míříš |
@@ -91,7 +91,10 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **Kameny a žabky (náběh F1)**: 32 volných kamenů na pláži (`src/stones.rs`): zvednutí, hod s nabitím
   (síla z energie paže a hmotnosti), odpor vzduchu, kutálení a tření o písek, vztlak a odpor ve vodě,
   žabky podle úhlu dráhy, rychlosti a rotace (Clanet et al. 2004); vykreslení jako SDF se stíny; testy.
-- **Hráč**: chůze po terénu, brodění, plavání se vztlakem, volný let.
+- **Hráč**: chůze po terénu (realistické rychlosti), přikrčení, brodění, plavání se vztlakem, volný let.
+  Procedurální tělo v pohledu z první osoby (`src/body.rs`, antropometrie Drillis-Contini, IK nohou na
+  terén, ruce v protifázi, pravá ruka drží kámen), kamera v očích s pohupováním hlavy. Zatím hrubé
+  tvary z válců – fotorealistická kůže a svaly jsou další krok. Náhled: `--shot x.png --body --cam x,0,z,yaw,pitch`.
 
 ## Struktura
 

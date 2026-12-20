@@ -52,6 +52,10 @@ Hotovo: rešerše 49 druhů (20 hlavních) se zdroji, formát RON v `data/flora/
 `gen::place_palms`, výživové hodnoty pro survival, testy, `docs/flora.md`. Zbývá: porovnání s
 fotografiemi (dohledat v prohlížeči), vykreslení ostatních forem, růst v čase, půdní model.
 
+**Stav prosinec 2026 (noc 19./20.):** vegetace jako geometrie (stromy, keře, pandány, mangrovy, palmy,
+stébla trav), kaskádové stíny, oko (paobrazy, oslnění), tělo hráče v1, návrh fauny. Uživatel ještě
+neposlal měření výkonu na RTX 3060 s vegetací – vyžádat (`vegetace X ms` v konzoli).
+
 **Závazná vize uživatele je v `docs/VIZE.md`** – přečti ji. Stav vegetace: stromy a keře se kreslí jako skutečná geometrie z růstu (`src/eco/shape.rs`, `src/veg.rs`,
 `docs/flora.md` → Vykreslení vegetace). SDF tvary (`tracePlants`, klávesa V) jsou jen starý ladicí náhled –
 uživatel je odmítl jako „plastelínu“. Výkon geometrie na RTX 3060 je třeba změřit (konzole vypisuje

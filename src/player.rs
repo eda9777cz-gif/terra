@@ -24,15 +24,24 @@ pub struct Player {
     pub eye_height: f32,
     /// přikrčení 0 (stoj) .. 1 (dřep), plynulé
     pub crouch: f32,
+    /// fáze krokového cyklu (rad), jeden cyklus = dva kroky
+    pub step_phase: f32,
 }
 
 impl Player {
     pub fn new(pos: Vec3, yaw: f32) -> Self {
-        Player { pos, vel: Vec3::ZERO, yaw, pitch: -0.05, fly: false, on_ground: false, eye_height: 1.7, crouch: 0.0 }
+        Player { pos, vel: Vec3::ZERO, yaw, pitch: -0.05, fly: false, on_ground: false, eye_height: 1.685, crouch: 0.0, step_phase: 0.0 }
     }
 
+    /// Poloha očí: výška očí postavy + pohupování hlavy s krokem (2× za krokový cyklus,
+    /// při chůzi ~2 cm, při běhu víc) a mírný boční výkyv.
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * self.eye_height
+        let speed = Vec3::new(self.vel.x, 0.0, self.vel.z).length();
+        let k = if self.fly || !self.on_ground { 0.0 } else { (speed / 1.5).min(1.0) * (1.0 + 0.6 * ((speed - 1.6) / 4.0).clamp(0.0, 1.0)) };
+        let bob = 0.02 * k * (2.0 * self.step_phase).cos();
+        let sway = 0.012 * k * self.step_phase.sin();
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        self.pos + Vec3::Y * (self.eye_height + bob) + right * sway
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -67,7 +76,7 @@ impl Player {
 
         if swimming {
             self.crouch *= (-dt / 0.15).exp();
-            self.eye_height = 1.7 - 0.65 * self.crouch;
+            self.eye_height = 1.685 - 0.63 * self.crouch;
             // plavání: vztlak téměř vyrovná tíhu, silný odpor vody
             let speed = if inp.sprint { 2.2 } else { 1.4 };
             let target = wish * speed;
@@ -87,9 +96,10 @@ impl Player {
             // přechod ~0,15 s, pomalejší chůze a bez sprintu
             let target_c = if inp.down { 1.0 } else { 0.0 };
             self.crouch += (target_c - self.crouch) * (1.0 - (-dt / 0.15).exp());
-            self.eye_height = 1.7 - 0.65 * self.crouch;
+            self.eye_height = 1.685 - 0.63 * self.crouch;
             let wade = (submerged / 1.25).clamp(0.0, 1.0); // brodění zpomaluje
-            let base = if inp.sprint && self.crouch < 0.3 { 7.5 } else { 4.2 };
+            // chůze ~1,5 m/s, běh ~5,5 m/s (běžný dospělý); v dřepu pomaleji
+            let base = if inp.sprint && self.crouch < 0.3 { 5.5 } else { 1.5 };
             let speed = base * (1.0 - 0.6 * wade) * (1.0 - 0.55 * self.crouch);
             let target = wish * speed;
             let accel = if self.on_ground { 12.0 } else { 1.5 };
@@ -102,6 +112,11 @@ impl Player {
         }
         let _ = depth;
         self.pos += self.vel * dt;
+        // krokový cyklus: frekvence kroků roste s rychlostí (chůze ~0,9 cyklu/s, běh ~1,4)
+        let hs = Vec3::new(self.vel.x, 0.0, self.vel.z).length();
+        if self.on_ground && hs > 0.05 {
+            self.step_phase += dt * std::f32::consts::TAU * (0.45 + 0.17 * hs).min(1.5);
+        }
 
         // kolize s terénem + omezení na příliš strmý svah
         let g = terrain.height_at(self.pos.x, self.pos.z);
