@@ -1084,6 +1084,13 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let under = p.y < waterLevel - 0.05;
   if (under) {
     albedo *= vec3f(0.85, 0.95, 0.9);
+    // louky mořských trav (Thalassia, Halodule, Syringodium) – kanál r pod hladinou
+    let nS = fbm2(p.xz * 0.3 + 11.0, 4) + noise2(p.xz * 5.0) * 0.12 - 0.06;
+    let sgAmt = smoothstep(1.0 - gc.r - 0.07, 1.0 - gc.r + 0.07, nS * 1.15 - 0.05);
+    // listy s nárůsty řas a rozsivek: tmavě olivové až hnědozelené, jemně pruhované
+    let blades = 0.75 + 0.35 * noise2(p.xz * vec2f(60.0, 14.0));
+    let seagrass = mix(vec3f(0.05, 0.09, 0.03), vec3f(0.11, 0.12, 0.05), fbm2(p.xz * 1.3, 2)) * blades;
+    albedo = mix(albedo, seagrass, sgAmt * smoothstep(-0.25, -0.6, p.y - waterLevel));
   }
 
   let L = g.sun_dir.xyz;

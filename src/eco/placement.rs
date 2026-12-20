@@ -775,7 +775,8 @@ impl Vegetation {
 
 impl Vegetation {
     /// Mapa pokryvu půdy pro renderer terénu (`field_n`², RGBA8):
-    /// r = trávy, šáchory a byliny, g = plazivky a liány na písku, b = opad a stín pod korunami,
+    /// r = trávy, šáchory a byliny (pod vodou mořské trávy a řasy), g = plazivky a liány na písku,
+    /// b = opad a stín pod korunami,
     /// a = vlhkost půdy (DOČASNÉ pole stanoviště).
     pub fn ground_map(&self, flora: &Flora) -> Vec<[u8; 4]> {
         let n = self.field_n;
@@ -786,9 +787,10 @@ impl Vegetation {
         for f in &self.fields {
             let kind = flora.species[f.species as usize].form.kind;
             let dst = match kind {
-                FormKind::Grass | FormKind::Sedge | FormKind::Herb | FormKind::Fern => &mut grass,
+                // mořské trávy a řasy leží pod vodou, trávy na souši – nepřekrývají se, sdílí kanál r
+                FormKind::Grass | FormKind::Sedge | FormKind::Herb | FormKind::Fern | FormKind::Seagrass | FormKind::Alga => &mut grass,
                 FormKind::Creeper | FormKind::Liana => &mut creep,
-                _ => continue, // mořské trávy a řasy kreslí voda (TODO)
+                _ => continue,
             };
             for (d, &c) in dst.iter_mut().zip(&f.cover) {
                 // pokryvnosti se skládají jako nezávislé vrstvy
