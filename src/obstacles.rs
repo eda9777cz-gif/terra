@@ -12,6 +12,8 @@ pub struct Trunk {
     pub radius: f32,
     /// lineární náklon osy (posun xz na metr výšky) – shodný se smykem instance v src/veg.rs
     pub lean: [f32; 2],
+    /// index rostliny ve Vegetation
+    pub plant: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -40,7 +42,7 @@ impl Obstacles {
 
     pub fn from_vegetation(veg: &Vegetation, flora: &Flora) -> Obstacles {
         let mut o = Obstacles::empty();
-        for p in &veg.instances {
+        for (pi, p) in veg.instances.iter().enumerate() {
             let s = &flora.species[p.species as usize];
             match s.form.kind {
                 FormKind::Tree | FormKind::Mangrove | FormKind::Pandan => {
@@ -51,6 +53,7 @@ impl Obstacles {
                         height: p.height * if s.form.kind == FormKind::Pandan { 0.5 } else { 0.55 },
                         radius: r,
                         lean: [p.lean[0] * 0.5, p.lean[1] * 0.5],
+                        plant: pi as u32,
                     });
                 }
                 FormKind::Shrub => o.bushes.push(Bush { center: Vec3::from(p.pos), radius: p.crown_radius.max(0.5) * 0.8, height: p.height }),
@@ -65,6 +68,40 @@ impl Obstacles {
         }
         log::info!("prekazky: {} kmenu, {} keru", o.trunks.len(), o.bushes.len());
         o
+    }
+
+    /// Kmen, na který míří paprsek z očí (do vzdálenosti `reach`): index a bod zásahu.
+    pub fn trunk_hit(&self, eye: Vec3, fwd: Vec3, reach: f32) -> Option<(usize, Vec3)> {
+        let mut best: Option<(usize, Vec3, f32)> = None;
+        let k = key(eye.x, eye.z);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let Some((list, _)) = self.grid.get(&(k.0 + dx, k.1 + dz)) else { continue };
+                for &ti in list {
+                    let t = &self.trunks[ti as usize];
+                    if t.radius <= 0.0 {
+                        continue;
+                    }
+                    // vzorkování paprsku (kmen je skoro svislý válec s náklonem)
+                    let mut s = 0.0;
+                    while s < reach {
+                        let p = eye + fwd * s;
+                        let hy = p.y - t.base.y;
+                        if hy > 0.0 && hy < t.height {
+                            let ax = Vec3::new(t.base.x + t.lean[0] * hy, p.y, t.base.z + t.lean[1] * hy);
+                            if (p - ax).length() < t.radius + 0.02 {
+                                if best.map_or(true, |b| s < b.2) {
+                                    best = Some((ti as usize, p, s));
+                                }
+                                break;
+                            }
+                        }
+                        s += 0.03;
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.0, b.1))
     }
 
     /// Vytlačí hráče (válec poloměru `pr`) z kmenů; vrací korekci polohy a koeficient zpomalení v keřích.

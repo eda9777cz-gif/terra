@@ -33,7 +33,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | Mezerník | skok / plavání nahoru |
 | C nebo Ctrl | přikrčení (na zemi), dolů (plavání, let) |
 | E | zvednout kámen, na který míříš |
-| levé tlačítko | držet = nabít sílu, pustit = hodit (plochý rychlý hod = žabky) |
+| levé tlačítko | držet = nabít sílu, pustit = hodit (plochý rychlý hod = žabky); s kamenem u kmene (do 1,5 m) = úder – kácení stromu (desítky úderů podle tloušťky) |
 | F | volný let (ladění) |
 | T | zrychlený čas (den za ~48 s) |
 | 1 až 4 | počasí: jasno, polojasno, zataženo, bouřka |

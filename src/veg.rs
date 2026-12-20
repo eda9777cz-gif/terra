@@ -114,6 +114,11 @@ pub struct VegRenderer {
     pub palms_geom: bool,
     /// počty z posledního snímku: viditelné instance, trojúhelníky
     pub stats: (usize, u64),
+    /// index instance pro rostlinu z Vegetation (u32::MAX = nekreslí se)
+    plant_inst: Vec<u32>,
+    /// výchozí transformace instance (3 sloupce + posun) – pro skácené stromy
+    base_m: Vec<[[f32; 4]; 3]>,
+    base_center: Vec<Vec3>,
 }
 
 impl VegRenderer {
@@ -189,8 +194,10 @@ impl VegRenderer {
         let mut idata: Vec<[f32; 4]> = Vec::new();
         let mut insts = Vec::new();
         let mut has_palms = false;
-        for p in instances {
+        let mut plant_inst: Vec<u32> = vec![u32::MAX; instances.len()];
+        for (pi, p) in instances.iter().enumerate() {
             let Some(base) = proto_of[p.species as usize] else { continue };
+            plant_inst[pi] = (idata.len() / 7) as u32;
             let s = &species[p.species as usize];
             let variant = (p.seed % VARIANTS) as usize;
             let proto = base + variant;
@@ -256,6 +263,8 @@ impl VegRenderer {
         let vbuf = mk("veg vrcholy", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let ibuf = mk("veg indexy", bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX);
         let inst_buf = mk("veg instance", bytemuck::cast_slice(&idata), wgpu::BufferUsages::STORAGE);
+        let base_m: Vec<[[f32; 4]; 3]> = (0..insts.len()).map(|k| [idata[k * 7], idata[k * 7 + 1], idata[k * 7 + 2]]).collect();
+        let base_center: Vec<Vec3> = insts.iter().map(|i| i.center).collect();
         let vis_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("veg viditelne"),
             size: ((insts.len().max(1) * 5 + 4) * 4) as u64,
@@ -465,6 +474,9 @@ impl VegRenderer {
             parts,
             insts,
             inst_buf,
+            plant_inst,
+            base_m,
+            base_center,
             vis_buf,
             veg_u,
             shadow_u,
@@ -769,5 +781,24 @@ impl VegRenderer {
         }
         self.stats = (n, tris);
         let _ = &self.inst_buf;
+    }
+
+    /// Natočí instanci rostliny (kácení): otočení `rot` kolem bodu `pivot` (pata kmene).
+    pub fn set_plant_rotation(&mut self, queue: &wgpu::Queue, plant: usize, rot: glam::Quat, pivot: Vec3) {
+        let Some(&k) = self.plant_inst.get(plant) else { return };
+        if k == u32::MAX {
+            return;
+        }
+        let k = k as usize;
+        let m = self.base_m[k];
+        let col = |c: [f32; 4]| rot * Vec3::new(c[0], c[1], c[2]);
+        let t = Vec3::new(m[0][3], m[1][3], m[2][3]);
+        let nt = pivot + rot * (t - pivot);
+        let (c0, c1, c2) = (col(m[0]), col(m[1]), col(m[2]));
+        let data: [[f32; 4]; 3] = [[c0.x, c0.y, c0.z, nt.x], [c1.x, c1.y, c1.z, nt.y], [c2.x, c2.y, c2.z, nt.z]];
+        queue.write_buffer(&self.inst_buf, (k * 7 * 16) as u64, bytemuck::cast_slice(&data));
+        self.insts[k].center = pivot + rot * (self.base_center[k] - pivot);
+        // stín ostrovní kaskády přepočítat
+        self.last_sun = Vec3::ZERO;
     }
 }

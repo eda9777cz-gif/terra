@@ -12,6 +12,7 @@ mod sand;
 mod surf;
 mod body;
 mod eco;
+mod felling;
 mod veg;
 mod gen;
 mod math;
@@ -157,6 +158,32 @@ fn headless(args: &Args) {
     let (_a, device, queue) = pollster::block_on(gpu(None));
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = Renderer::new(device, queue, fmt, &world);
+    // náhled kácení: nejbližší strom před kamerou porazit kamenem a nechat dopadnout
+    if std::env::var("TERRA_FELL").is_ok() {
+        let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
+        let best = world.obstacles.trunks.iter().enumerate()
+            .filter(|(_, t)| t.radius > 0.05 && (t.base - pos).dot(fwd) > 3.0)
+            .min_by(|a, b| (a.1.base - pos).length().partial_cmp(&(b.1.base - pos).length()).unwrap())
+            .map(|(i, t)| (i, *t));
+        if let Some((_, t)) = best {
+            let eye = t.base + Vec3::new(-fwd.x * 0.8, 1.2, -fwd.z * 0.8);
+            let aim = (t.base + Vec3::new(t.lean[0] * 1.2, 1.2, t.lean[1] * 1.2) - eye).normalize();
+            let mut fl = felling::Felling::default();
+            let mut n = 0;
+            while fl.falling.is_empty() && n < 2000 {
+                fl.strike(&mut world.obstacles, &world.terrain, eye, aim, 0.06);
+                fl.step(0.5);
+                n += 1;
+            }
+            for _ in 0..600 {
+                fl.step(1.0 / 120.0);
+            }
+            for f in &fl.falling {
+                log::info!("kaceni: {} uderu, uhel {:.2} rad (klid {:.2}), delka {:.1} m", n, f.angle, f.rest, f.length);
+                r.veg.set_plant_rotation(&r.queue, f.plant, f.rotation(), f.pivot);
+            }
+        }
+    }
     // náhled stop: hráč ušel ~4 m směrem ke kameře (stopy vedou pod kamerou dopředu)
     if args.body {
         let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
@@ -326,9 +353,29 @@ struct App {
     /// procedurální zvuk (stream musí žít)
     audio: Option<(cpal::Stream, audio::Shared)>,
     listener: audio::Listener,
+    felling: felling::Felling,
 }
 
 impl App {
+    /// zvuky událostí kácení do zvukového vlákna (směr a zpoždění podle polohy)
+    fn sound_events(&mut self, ev: Vec<felling::Event>) {
+        let Some((_, sh)) = &self.audio else { return };
+        let eye = self.player.eye();
+        let right = Vec3::new(self.player.yaw.cos(), 0.0, self.player.yaw.sin());
+        if let Ok(mut p) = sh.lock() {
+            for e in ev {
+                let (kind, g, at) = match e {
+                    felling::Event::Chop(g, at) => (0u8, 0.35 + 0.5 * g, at),
+                    felling::Event::Crack(at) => (1u8, 0.8, at),
+                    felling::Event::Thud(g, at) => (2u8, 0.4 + 0.6 * g, at),
+                };
+                let d = at - eye;
+                let dist = d.length().max(1.0);
+                p.impacts.push(audio::Impact { kind, gain: g * (3.0 / dist).min(1.0), pan: (d.normalize_or_zero().dot(right)).clamp(-1.0, 1.0), delay: dist / 343.0 });
+            }
+        }
+    }
+
     fn grab(&mut self, on: bool) {
         if let Some(g) = &self.gfx {
             let ok = if on {
@@ -445,6 +492,10 @@ impl App {
                 self.world.sand.crater(&self.world.terrain, p, r, e, self.world.weather.wetness);
             }
             self.world.sand.step(&self.world.terrain, step, 0.35);
+            let fev = self.felling.step(step);
+            if !fev.is_empty() {
+                self.sound_events(fev);
+            }
             {
                 let w = &mut self.world;
                 w.surf.step(&w.terrain, &mut w.sand, self.player.pos, self.time_s, step, w.weather.wave_amp, w.weather.wetness);
@@ -496,6 +547,14 @@ impl App {
         let rows = self.world.sand.take_dirty_rows();
         g.renderer.upload_sand(&self.world.sand, &rows);
         g.renderer.upload_surf(&self.world.surf);
+        for f in self.felling.falling.iter_mut() {
+            if !f.done || f.bounces < 99 {
+                g.renderer.veg.set_plant_rotation(&g.renderer.queue, f.plant, f.rotation(), f.pivot);
+                if f.done {
+                    f.bounces = 99; // ležící kmen: poslední zápis
+                }
+            }
+        }
         g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt, body.as_ref());
         g.renderer.queue.present(frame);
         self.fps_t += dt;
@@ -628,7 +687,14 @@ impl ApplicationHandler for App {
                         self.grab(true);
                     }
                 } else if self.world.stones.held.is_some() {
-                    if state == ElementState::Pressed {
+                    let (eye, fwd) = (self.player.eye(), self.player.forward());
+                    let aim_trunk = self.world.obstacles.trunk_hit(eye, fwd, 1.5).is_some();
+                    if state == ElementState::Pressed && aim_trunk {
+                        // úder kamenem do kmene (kácení) místo hodu
+                        let r = self.world.stones.held.map(|i| self.world.stones.list[i].radius).unwrap_or(0.05);
+                        let ev = self.felling.strike(&mut self.world.obstacles, &self.world.terrain, eye, fwd, r);
+                        self.sound_events(ev);
+                    } else if state == ElementState::Pressed {
                         self.world.stones.charge = Some(0.0);
                     } else if self.world.stones.charge.is_some() {
                         self.world.stones.throw(self.player.forward(), self.player.vel);
@@ -678,7 +744,7 @@ fn main() {
         return;
     }
     println!("Terra F0 - ovladani: WASD pohyb, Shift beh, Mezernik skok/plavani nahoru, C/Ctrl dolu,");
-    println!("  E zvednout kamen, leve tlacitko (drzet = sila) hodit, F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
+    println!("  E zvednout kamen, leve tlacitko (drzet = sila) hodit / u kmene sekat, F volny let, T zrychleny cas, 1-4 pocasi, [ ] max. interni rozliseni, R auto rozliseni, Esc uvolnit mys");
     let world = World::new(args.seed, args.tod, args.weather);
     let (pos, yaw) = spawn_point(&world);
     let el = EventLoop::new().unwrap();
@@ -701,6 +767,7 @@ fn main() {
         log_t: 0.0,
         audio: audio::start(),
         listener: audio::Listener::new(),
+        felling: felling::Felling::default(),
     };
     el.run_app(&mut app).unwrap();
 }

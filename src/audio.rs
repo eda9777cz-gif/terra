@@ -34,9 +34,19 @@ pub struct Breaker {
     pub size: f32,
 }
 
+/// krátké zvuky nárazů (kácení): 0 = úder do dřeva, 1 = praskání a lom, 2 = dopad stromu
+#[derive(Clone, Copy, Default)]
+pub struct Impact {
+    pub kind: u8,
+    pub gain: f32,
+    pub pan: f32,
+    pub delay: f32,
+}
+
 #[derive(Clone, Default)]
 pub struct Params {
     pub events: Vec<Breaker>,
+    pub impacts: Vec<Impact>,
     /// spojitá hladina šumění dobíhající vody a pěny
     pub wash: f32,
     pub wash_pan: f32,
@@ -122,6 +132,19 @@ struct Voice {
     active: bool,
 }
 
+/// modální syntéza: tlumené vlastní kmity tělesa + šumová složka
+#[derive(Clone, Copy, Default)]
+struct Knock {
+    t: f32,
+    delay: f32,
+    ev: Impact,
+    modes: [(f32, f32, f32); 4], // frekvence, tlumení (1/s), amplituda
+    ph: [f32; 4],
+    nf: Svf,
+    lp: Lp,
+    active: bool,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Bubble {
     ph: f32,
@@ -149,6 +172,7 @@ pub struct Synth {
     leaf_mod: Lp,
     fizz: f32,
     pink: [Pink; 2],
+    knocks: [Knock; 12],
     pub_events: Vec<Breaker>,
 }
 
@@ -170,11 +194,25 @@ impl Synth {
             leaf_mod: Lp::default(),
             fizz: 0.0,
             pink: [Pink::default(); 2],
+            knocks: [Knock::default(); 12],
             pub_events: Vec::new(),
         }
     }
 
     pub fn update(&mut self, p: &mut Params) {
+        for ev in p.impacts.drain(..) {
+            let r = &mut self.rng;
+            let j = |r: &mut Rng| 0.9 + 0.2 * r.uni();
+            // vlastní kmity: dřevo (kmen) – nízké módy s rychlým útlumem; dopad – velmi nízký buch
+            let modes = match ev.kind {
+                0 => [(210.0 * j(r), 38.0, 1.0), (520.0 * j(r), 55.0, 0.6), (930.0 * j(r), 80.0, 0.35), (1650.0 * j(r), 120.0, 0.2)],
+                1 => [(95.0 * j(r), 6.0, 0.25), (240.0 * j(r), 12.0, 0.2), (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
+                _ => [(52.0 * j(r), 7.0, 1.4), (85.0 * j(r), 10.0, 0.8), (160.0 * j(r), 18.0, 0.4), (0.0, 1.0, 0.0)],
+            };
+            if let Some(k) = self.knocks.iter_mut().find(|k| !k.active) {
+                *k = Knock { t: 0.0, delay: ev.delay, ev, modes, active: true, ..Default::default() };
+            }
+        }
         self.pub_events.append(&mut p.events);
         self.p = p.clone();
         for ev in self.pub_events.drain(..) {
@@ -259,6 +297,45 @@ impl Synth {
                 }
                 if t > 6.0 {
                     v.active = false;
+                }
+            }
+            // nárazy (kácení)
+            for k in self.knocks.iter_mut() {
+                if !k.active {
+                    continue;
+                }
+                if k.delay > 0.0 {
+                    k.delay -= dt;
+                    continue;
+                }
+                k.t += dt;
+                let t = k.t;
+                let mut y = 0.0;
+                for m in 0..4 {
+                    let (f, d, a) = k.modes[m];
+                    if a > 0.0 {
+                        k.ph[m] += 2.0 * std::f32::consts::PI * f * dt;
+                        y += k.ph[m].sin() * a * (-d * t).exp();
+                    }
+                }
+                let n = self.rng.next();
+                y += match k.ev.kind {
+                    // cvaknutí kamene o kůru
+                    0 => k.nf.bp(n, 2500.0, 0.8) * 2.0 * (-t / 0.006).exp(),
+                    // praskání vláken: náhodné impulzy hustnoucí ke zlomu (~1,3 s)
+                    1 => {
+                        let rate = 0.002 + 0.02 * (t / 1.3).min(1.0).powi(2);
+                        let imp = if self.rng.uni() < rate { self.rng.next() * 3.0 } else { 0.0 };
+                        k.nf.bp(imp + n * 0.05, 1400.0, 1.2) * if t < 1.6 { 1.0 } else { (-(t - 1.6) / 0.2).exp() }
+                    }
+                    // šustění a lámání větví koruny při dopadu
+                    _ => k.nf.bp(n, 2600.0, 0.6) * 0.6 * (t / 0.02).min(1.0) * (-t / 0.7).exp(),
+                };
+                let y = k.lp.run(y, 9000.0) * k.ev.gain;
+                l += y * (0.5 - 0.5 * k.ev.pan).sqrt() * 1.414;
+                r += y * (0.5 + 0.5 * k.ev.pan).sqrt() * 1.414;
+                if t > 3.0 {
+                    k.active = false;
                 }
             }
             // šumění dobíhající vody (spojité)
