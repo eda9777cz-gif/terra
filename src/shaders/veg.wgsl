@@ -220,7 +220,8 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     spec = select(0.04, 0.06, eye);
   } else if (in.mat == 5u) {
     // kůže: barva podle instance, jemné póry a nerovnosti, podpovrchový rozptyl (zábal světla)
-    albedo = in.leaf.rgb * (0.92 + 0.12 * noise2(in.wp.xz * 80.0 + in.wp.y * 60.0));
+    // jemná variace (prokrvení, opálení) bez vyrážkového šumu
+    albedo = in.leaf.rgb * (0.96 + 0.06 * noise3(in.wp * 9.0)) * mix(vec3f(1.0), vec3f(1.06, 0.97, 0.95), noise3(in.wp * 3.0));
     trans = 0.0;
     rough = 0.45;
     spec = 0.028;

@@ -26,7 +26,7 @@ pub(crate) fn limb(m: &mut PlantMesh, a: Vec3, b: Vec3, side: Vec3, flat: f32, p
     let u = (side - dir * side.dot(dir)).normalize_or_zero();
     let u = if u.length_squared() < 0.5 { dir.any_orthonormal_vector() } else { u };
     let v = dir.cross(u);
-    let sides = 12u32;
+    let sides = 20u32;
     let base = m.verts.len() as u32;
     for r in 0..=rings {
         let t = r as f32 / rings as f32;
@@ -78,8 +78,10 @@ pub fn build(p: &Player, terrain: &Terrain, held_stone: Option<(Vec3, f32)>, cha
     // pánev: v dřepu níž, při chůzi se pohupuje (2× za krokový cyklus)
     let bob = 0.02 * (2.0 * ph).cos() * walk;
     let hip_h = 0.53 * h * (1.0 - 0.38 * crouch) + bob;
-    // oči jsou ~10 cm před osou páteře: tělo leží za kamerou
-    let pelvis = p.pos - fwd * 0.11 + Vec3::Y * hip_h;
+    // oči jsou ~10 cm před osou páteře; při pohledu dolů se hlava předkloní a oči se posunou
+    // o dalších ~12 cm dopředu (předklon krční páteře) – trup je pak víc pod kamerou a za ní
+    let neck_flex = (-p.pitch).clamp(0.0, 1.4) / 1.4;
+    let pelvis = p.pos - fwd * (0.11 + 0.13 * neck_flex) + Vec3::Y * hip_h;
     let lean_fwd = 0.08 * run + 0.25 * crouch; // předklon trupu
     let up_t = (Vec3::Y + fwd * lean_fwd).normalize();
     let shoulder_c = pelvis + up_t * (0.29 * h);

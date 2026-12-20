@@ -1216,7 +1216,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     let edge = smoothstep(0.32, 0.5, max(abs(fq.x), abs(fq.y)));
     sandDry *= mix(vec3f(1.0), gc3 * (1.0 - 0.25 * edge), gw);
     // odlesky z ploch krystalů (křemen, kalcit) – jen pár zrn natočených k slunci
-    glint = gw * step(0.97, hash12(gi + 5.3)) * (1.0 - wet);
+    glint = gw * step(0.988, hash12(gi + 5.3)) * (1.0 - wet);
     gfn = normalize(n + (vec3f(hash12(gi + 1.1), hash12(gi + 2.2), hash12(gi + 3.3)) - 0.5) * 1.4);
     // úlomky lastur a korálů
     let sq = p.xz * 40.0;
@@ -1316,7 +1316,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(h, -rd), 0.0), 5.0);
   col += sunE * ndl * D * F * 0.25 * mix(0.3, 1.0, wet);
   // odlesky krystalových plošek jednotlivých zrn (třpyt suchého písku na slunci)
-  col += sunE * ndl * glint * pow(max(dot(gfn, h), 0.0), 500.0) * 3.0;
+  col += sunE * ndl * glint * pow(max(dot(gfn, h), 0.0), 800.0) * 0.5;
   return col;
 }
 
