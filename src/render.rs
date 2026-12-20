@@ -70,8 +70,8 @@ pub struct Renderer {
     stone_buf: wgpu::Buffer,
     /// čas GPU posledního změřeného snímku (ms), 0 = nedostupné
     pub gpu_ms: f32,
-    /// časy průchodů (ms): oceán, obloha, scéna, TAA, výstup
-    pub pass_ms: [f32; 5],
+    /// časy průchodů (ms): oceán, obloha, scéna, TAA, výstup, vegetace
+    pub pass_ms: [f32; 6],
     sky_measured: bool,
     sky_measured_prev: bool,
     targets: Option<Targets>,
@@ -81,6 +81,10 @@ pub struct Renderer {
     reset: bool,
     /// ladicí náhled rozmístění stromů a keřů jako SDF tvary (klávesa V)
     pub debug_plants: bool,
+    /// vegetace jako geometrie (stromy, keře, pandány, mangrovy)
+    pub veg: crate::veg::VegRenderer,
+    veg_g1: wgpu::BindGroup,
+    scene_l1: wgpu::BindGroupLayout,
 }
 
 /// Měření času GPU přes timestamp queries (začátek prvního a konec posledního průchodu).
@@ -96,6 +100,11 @@ struct GpuTimer {
 struct Targets {
     w: u32,
     h: u32,
+    _veg_tex: wgpu::Texture,
+    veg_view: wgpu::TextureView,
+    _veg_depth: wgpu::Texture,
+    veg_depth_view: wgpu::TextureView,
+    scene_g1: wgpu::BindGroup,
     _hdr: wgpu::Texture,
     hdr_view: wgpu::TextureView,
     _hist: [wgpu::Texture; 2],
@@ -235,7 +244,79 @@ impl Renderer {
         let taa_mod = shader(&device, "taa", include_str!("shaders/taa.wgsl"));
         let post_mod = shader(&device, "post", include_str!("shaders/post.wgsl"));
         let eye_mod = shader(&device, "eye", include_str!("shaders/eye.wgsl"));
-        let scene_pipe = fs_pipeline(&device, "scene", &scene_mod, HDR_FORMAT);
+        // explicitní rozvržení skupin 0 a 1 scény – sdílí ho i průchod vegetace (src/veg.rs)
+        let fr = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::VERTEX;
+        let tex = |b: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
+            binding: b,
+            visibility: fr,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let stor = |b: u32| wgpu::BindGroupLayoutEntry {
+            binding: b,
+            visibility: fr,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let unif = |b: u32| wgpu::BindGroupLayoutEntry {
+            binding: b,
+            visibility: fr,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let samp = |b: u32, t: wgpu::SamplerBindingType| wgpu::BindGroupLayoutEntry { binding: b, visibility: fr, ty: wgpu::BindingType::Sampler(t), count: None };
+        let scene_l0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene g0"),
+            entries: &[
+                unif(0),
+                tex(1, false),
+                tex(2, true),
+                samp(3, wgpu::SamplerBindingType::Filtering),
+                tex(4, true),
+                samp(5, wgpu::SamplerBindingType::Filtering),
+                stor(6),
+                stor(7),
+                stor(8),
+                tex(9, true),
+                stor(10),
+                stor(11),
+            ],
+        });
+        let scene_l1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene g1"),
+            entries: &[
+                tex(0, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: fr,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                samp(2, wgpu::SamplerBindingType::Comparison),
+                unif(3),
+            ],
+        });
+        let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene"),
+            bind_group_layouts: &[Some(&scene_l0), Some(&scene_l1)],
+            immediate_size: 0,
+        });
+        let scene_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState { module: &scene_mod, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_mod,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let taa_pipe = fs_pipeline(&device, "taa", &taa_mod, HDR_FORMAT);
         let post_pipe = fs_pipeline(&device, "post", &post_mod, out_format);
         let eye_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -335,7 +416,7 @@ impl Renderer {
         });
         let scene_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene"),
-            layout: &scene_pipe.get_bind_group_layout(0),
+            layout: &scene_l0,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&terrain_view) },
@@ -351,18 +432,54 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: plant_grid_buf.as_entire_binding() },
             ],
         });
+        // vegetace jako geometrie: shader = common + scene (stíny, obloha, šum) + veg
+        let veg_src = format!("{}\n{}\n{}", include_str!("shaders/common.wgsl"), include_str!("shaders/scene.wgsl"), include_str!("shaders/veg.wgsl"));
+        let veg = crate::veg::VegRenderer::new(
+            &device,
+            &queue,
+            match (&world.vegetation, &world.flora) {
+                (Some(v), Some(f)) => Some((v, f)),
+                _ => None,
+            },
+            &scene_l0,
+            &scene_l1,
+            &veg_src,
+        );
+        // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
+        let dummy = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("veg nahradni"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::veg::VEG_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy.create_view(&Default::default());
+        let veg_g1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("veg g1"),
+            layout: &scene_l1,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&dummy_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&veg.shadow_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&veg.shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: veg.shadow_u.as_entire_binding() },
+            ],
+        });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             Some(GpuTimer {
-                qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("cas"), ty: wgpu::QueryType::Timestamp, count: 10 }),
+                qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("cas"), ty: wgpu::QueryType::Timestamp, count: 12 }),
                 resolve: device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 80,
+                    size: 96,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
                 read: device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: 80,
+                    size: 96,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 }),
@@ -394,7 +511,7 @@ impl Renderer {
             ocean,
             stone_buf,
             gpu_ms: 0.0,
-            pass_ms: [0.0; 5],
+            pass_ms: [0.0; 6],
             sky_measured: false,
             sky_measured_prev: false,
             targets: None,
@@ -403,6 +520,9 @@ impl Renderer {
             prev_cam: None,
             reset: true,
             debug_plants: false,
+            veg,
+            veg_g1,
+            scene_l1,
         }
     }
 
@@ -427,6 +547,30 @@ impl Renderer {
             texture_binding_view_dimension: None,
             })
         };
+        let veg_tex = mk("vegetace");
+        let veg_view = veg_tex.create_view(&Default::default());
+        let veg_depth = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vegetace hloubka"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::veg::DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let veg_depth_view = veg_depth.create_view(&Default::default());
+        let scene_g1 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene g1"),
+            layout: &self.scene_l1,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&veg_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.veg.shadow_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.veg.shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: self.veg.shadow_u.as_entire_binding() },
+            ],
+        });
         let hdr = mk("hdr");
         let hist = [mk("hist0"), mk("hist1")];
         let hdr_view = hdr.create_view(&Default::default());
@@ -468,7 +612,7 @@ impl Renderer {
                 ],
             })
         });
-        self.targets = Some(Targets { w, h, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg });
+        self.targets = Some(Targets { w, h, _veg_tex: veg_tex, veg_view, _veg_depth: veg_depth, veg_depth_view, scene_g1, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg });
         self.reset = true;
     }
 
@@ -581,7 +725,28 @@ impl Renderer {
             pass(&mut enc, &self.sky_view, &self.sky_pipe, &self.sky_bg, ts(2));
         }
         self.sky_measured = sky_now && timing.is_some();
-        pass(&mut enc, &t.hdr_view, &self.scene_pipe, &self.scene_bg, ts(4));
+        // vegetace (stínová mapa + rasterizace) před scénou, se stejnou kamerou a jitterem
+        let vp = crate::veg::VegRenderer::camera_matrix(cam.pos, f, u, tanf, aspect, jitter, t.w, t.h);
+        self.veg.encode(&self.queue, &mut enc, vp, cam.pos, sky.sun_dir, world.terrain.size, &t.veg_view, &t.veg_depth_view, &self.scene_bg, &self.veg_g1, ts(10));
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scena"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts(4),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(&self.scene_pipe);
+            rp.set_bind_group(0, &self.scene_bg, &[]);
+            rp.set_bind_group(1, &t.scene_g1, &[]);
+            rp.draw(0..3, 0..1);
+        }
         pass(&mut enc, &t.hist_view[cur], &self.taa_pipe, &t.taa_bg[cur], ts(6));
         {
             let mut cp = enc.begin_compute_pass(&Default::default());
@@ -591,8 +756,8 @@ impl Renderer {
         }
         pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts(8));
         if let Some(tm) = timing {
-            enc.resolve_query_set(&tm.qs, 0..10, &tm.resolve, 0);
-            enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 80);
+            enc.resolve_query_set(&tm.qs, 0..12, &tm.resolve, 0);
+            enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 96);
         }
         self.queue.submit([enc.finish()]);
         if let Some(tm) = timing {
@@ -612,7 +777,7 @@ impl Renderer {
                     if ms > 0.0 && ms < 1000.0 {
                         let k = if self.gpu_ms > 0.0 { 0.1 } else { 1.0 };
                         self.gpu_ms += (ms - self.gpu_ms) * k;
-                        for i in 0..5 {
+                        for i in 0..6 {
                             if i == 1 && !self.sky_measured_prev {
                                 continue;
                             }

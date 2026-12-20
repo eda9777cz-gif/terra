@@ -6,6 +6,7 @@
 
 mod atmo;
 mod eco;
+mod veg;
 mod gen;
 mod math;
 mod ocean;
@@ -38,6 +39,16 @@ struct Args {
     seed: u32,
     cam: Option<[f32; 5]>,
     frames: u32,
+}
+
+/// Limity zařízení: výchozí, ale větší buffery pro geometrii vegetace (až 1 GiB, pokud GPU dovolí).
+fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let a = adapter.limits();
+    wgpu::Limits {
+        max_buffer_size: a.max_buffer_size.min(1 << 30),
+        max_storage_buffer_binding_size: a.max_storage_buffer_binding_size.min(1 << 30),
+        ..wgpu::Limits::default()
+    }
 }
 
 fn parse_args() -> Args {
@@ -106,7 +117,7 @@ async fn gpu(compatible: Option<&wgpu::Surface<'_>>) -> (wgpu::Adapter, wgpu::De
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("terra"),
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-            required_limits: wgpu::Limits::default(),
+            required_limits: limits(&adapter),
             ..Default::default()
         })
         .await
@@ -182,7 +193,7 @@ fn headless(args: &Args) {
         r.gpu_ms
     );
     let p = r.pass_ms;
-    println!("  ocean {:.1} | obloha {:.1} | scena {:.1} | TAA {:.1} | vystup {:.1} ms", p[0], p[1], p[2], p[3], p[4]);
+    println!("  ocean {:.1} | obloha {:.1} | vegetace {:.1} | scena {:.1} | TAA {:.1} | vystup {:.1} ms", p[0], p[1], p[5], p[2], p[3], p[4]);
 }
 
 struct Gfx {
@@ -248,6 +259,11 @@ impl App {
                 KeyCode::Digit3 => self.world.weather_target = 2,
                 KeyCode::Digit4 => self.world.weather_target = 3,
                 KeyCode::KeyR => self.auto_res = !self.auto_res,
+                KeyCode::KeyG => {
+                    if let Some(g) = &mut self.gfx {
+                        g.renderer.veg.enabled = !g.renderer.veg.enabled;
+                    }
+                }
                 KeyCode::KeyV => {
                     if let Some(g) = &mut self.gfx {
                         g.renderer.debug_plants = !g.renderer.debug_plants;
@@ -318,8 +334,8 @@ impl App {
             if self.log_t > 3.0 && g.renderer.gpu_ms > 0.0 {
                 let p = g.renderer.pass_ms;
                 log::info!(
-                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
-                    g.renderer.gpu_ms, p[0], p[1], p[2], p[3], p[4],
+                    "GPU {:.2} ms | ocean {:.2} | obloha {:.2} | vegetace {:.2} ({} rostlin, {:.1} M troj.) | scena {:.2} | TAA {:.2} | vystup {:.2} | interni {}x{}",
+                    g.renderer.gpu_ms, p[0], p[1], p[5], g.renderer.veg.stats.0, g.renderer.veg.stats.1 as f32 / 1.0e6, p[2], p[3], p[4],
                     (g.config.width as f32 * g.renderer.internal_scale) as u32,
                     (g.config.height as f32 * g.renderer.internal_scale) as u32
                 );
@@ -376,6 +392,7 @@ impl ApplicationHandler for App {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("terra"),
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            required_limits: limits(&adapter),
             ..Default::default()
         }))
         .unwrap();

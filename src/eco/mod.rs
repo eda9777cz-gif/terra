@@ -8,6 +8,7 @@
 #[allow(dead_code)]
 pub mod anatomy;
 pub mod placement;
+pub mod shape;
 pub mod species;
 
 use species::*;

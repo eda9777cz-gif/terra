@@ -16,6 +16,31 @@
 // ostatní rostliny ze systému rostlin: 5× vec4 na instanci (viz render.rs) + mřížka buněk
 @group(0) @binding(10) var<storage, read> plants: array<vec4f>;
 @group(0) @binding(11) var<storage, read> plantCells: array<u32>;
+// vegetace jako geometrie (src/veg.rs): barva a vzdálenost z rasterizace, stínová mapa ze slunce
+struct ShadowU {
+  vp: mat4x4f,
+  params: vec4f, // x = texel (m), y = bias, z = zapnuto
+};
+@group(1) @binding(0) var vegTex: texture_2d<f32>;
+@group(1) @binding(1) var shadowTex: texture_depth_2d;
+@group(1) @binding(2) var shadowSamp: sampler_comparison;
+@group(1) @binding(3) var<uniform> su: ShadowU;
+
+// stín od vegetace: PCF 3×3 ze stínové mapy; listí propouští část světla
+fn vegShadow(p: vec3f) -> f32 {
+  if (su.params.z < 0.5) { return 1.0; }
+  let c = su.vp * vec4f(p, 1.0);
+  let uv = c.xy * vec2f(0.5, -0.5) + 0.5;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || c.z > 1.0) { return 1.0; }
+  let ts = 1.0 / f32(textureDimensions(shadowTex).x);
+  var s = 0.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      s += textureSampleCompareLevel(shadowTex, shadowSamp, uv + vec2f(f32(x), f32(y)) * ts, c.z - su.params.y);
+    }
+  }
+  return mix(0.14, 1.0, s / 9.0);
+}
 
 const FAR: f32 = 60000.0;
 const TERRAIN_TOP: f32 = 45.0;
@@ -958,7 +983,7 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   if (ndl > 0.0 && g.sun_e.g > 0.0) {
     shadow = terrainShadow(p + n * 0.05, L) * cloudShadow(p);
     if (shadow > 0.01) { shadow *= palmShadow(p + n * 0.05, L) * stoneShadow(p + n * 0.02, L); }
-    if (shadow > 0.01) { shadow *= plantShadow(p + n * 0.05, L); }
+    if (shadow > 0.01) { shadow *= plantShadow(p + n * 0.05, L) * vegShadow(p + n * 0.1); }
   }
   var sunE = g.sun_e.rgb * shadow;
   var moonE = g.moon_e.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
@@ -1013,7 +1038,7 @@ fn shadePalm(p: vec3f, rd: vec3f, mat: f32, idx: u32) -> vec3f {
   var sh = 0.0;
   if (g.sun_e.g > 0.0) {
     sh = terrainShadow(p + n * 0.05, L) * cloudShadow(p) * palmShadow(p + n * 0.08 + L * 0.05, L);
-    if (sh > 0.01) { sh *= plantShadow(p + n * 0.08, L); }
+    if (sh > 0.01) { sh *= plantShadow(p + n * 0.08, L) * vegShadow(p + n * 0.1); }
   }
   var direct = max(ndl, 0.0);
   if (leaf) { direct += max(-ndl, 0.0) * 0.45; } // prosvícení listu
@@ -1127,8 +1152,12 @@ fn fs(in: VSOut) -> @location(0) vec4f {
     return vec4f(col * tr + inl * (1.0 - tr), min(dist, FAR));
   }
 
-  let tw = traceWater(ro, rd);
-  var tmax = 6000.0;
+  // vegetace (rasterizovaná geometrie): vzdálenost omezí trasování všeho za ní
+  let veg = textureLoad(vegTex, vec2i(in.pos.xy), 0);
+  let vdist = veg.a;
+  var tw = traceWater(ro, rd);
+  if (tw > vdist) { tw = -1.0; }
+  var tmax = min(6000.0, vdist);
   if (tw > 0.0) { tmax = tw; }
   let tt = traceTerrain(ro, rd, tmax);
   var tlim = tmax;
@@ -1166,6 +1195,10 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   } else {
     let cl = clouds(ro, rd, jit, 1e9);
     col = sky(rd, true) * cl.a + cl.rgb;
+  }
+  if (vdist < dist) {
+    dist = vdist;
+    col = fog(veg.rgb, vdist, rd, skyc);
   }
   // kamera nad spodní hranicí mraků: mraky leží mezi kamerou a povrchem
   if (dist < FAR && ro.y > CLOUD_BASE - 50.0) {

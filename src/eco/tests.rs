@@ -1,4 +1,5 @@
 use super::*;
+use super::species::FormKind;
 use crate::gen::Terrain;
 use std::sync::OnceLock;
 
@@ -264,4 +265,32 @@ fn diagnostika_pokryvu() {
         let m: f32 = g.iter().map(|p| p[c] as f32).sum::<f32>() / g.len() as f32;
         println!("kanal {c}: {:.1} % nad 0.3, prumer {:.1}", 100.0 * n as f32 / g.len() as f32, m);
     }
+}
+
+#[test]
+fn geometrie_rostlin_rozpocet() {
+    let f = flora();
+    let mut total = [0usize; 3];
+    let t0 = std::time::Instant::now();
+    for s in &f.species {
+        if !s.form.kind.is_instance() || s.form.kind == FormKind::Palm {
+            continue;
+        }
+        let h = (s.form.height_m.0 + s.form.height_m.1) * 0.5;
+        let c = (s.form.crown_radius_m.0 + s.form.crown_radius_m.1) * 0.5;
+        let tr = (s.form.trunk_diameter_m.0 + s.form.trunk_diameter_m.1) * 0.25;
+        let t1 = std::time::Instant::now();
+        let lods = shape::generate_lods(s, &f.forms, 1, h, c, tr);
+        let tris: Vec<usize> = lods.iter().map(|m| m.idx.len() / 3).collect();
+        println!("{:<28} {:>7} {:>7} {:>6} troj.  {:>6.1} ms", s.id, tris[0], tris[1], tris[2], t1.elapsed().as_secs_f32() * 1000.0);
+        for k in 0..3 {
+            total[k] += tris[k];
+            assert!(tris[k] > 0, "{} LOD {k} je prazdny", s.id);
+            assert!(lods[k].verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "{}: NaN ve vrcholech", s.id);
+            assert_eq!(std::mem::size_of::<shape::Vertex>(), 20);
+        }
+        assert!(tris[0] >= tris[1] && tris[1] >= tris[2], "{}: LOD neubývá {:?}", s.id, tris);
+    }
+    println!("celkem prototypu: {:?} trojuhelniku, {:.2} s", total, t0.elapsed().as_secs_f32());
+    assert!(t0.elapsed().as_secs_f32() < 20.0);
 }

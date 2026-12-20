@@ -40,6 +40,7 @@ Launcher ukazuje nainstalovanou verzi a nejnovější verzi na GitHubu. Potřebu
 | [ a ] | maximální interní rozlišení (výchozí 67 % + TAA) |
 | R | zapnout/vypnout dynamické rozlišení (výchozí zapnuto) |
 | Esc | uvolnit myš (klik ji zase zachytí) |
+| G | zapnout/vypnout vegetaci (stromy, keře – pro srovnání výkonu) |
 | V | ladicí náhled rozmístění stromů a keřů (hrubé SDF tvary, ne finální vzhled) |
 | F11 | přepnout okno přes celou obrazovku / okno (výchozí: celá obrazovka bez rámečku) |
 
@@ -126,8 +127,8 @@ tools/         gen_flora.py – autorský generátor dat flóry (zdroj pravdy js
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
-- Ze systému rostlin se zatím vykreslují jen kokosové palmy; ostatní formy (stromy, keře, pandány,
-  mangrovy, trávy) jsou rozmístěné a zalogované, vykreslení je F1 (plán v `docs/flora.md`).
+- Stromy, keře, pandány a mangrovy se kreslí jako geometrie z růstu (jednotlivé větve a listy); zatím
+  bez větru. Trávy a plazivky jsou jen barva půdy (hustotní pole), stébla přijdou v dalším kroku.
 - Vlhkost a živiny pro rozmístění rostlin jsou dočasná pole odvozená z terénu (do půdního modelu).
 - Palmy zatím nerostou a nejde je kácet (ve vodě se odrážejí, kameny zatím ne); bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

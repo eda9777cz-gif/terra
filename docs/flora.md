@@ -362,21 +362,30 @@ přes naga (`wgsl_anatomie_je_validni`).
 
 Deterministické pro stejný terén, data a seed. Na ostrově se seedem 7: ~1 800 instancí za ~0,9 s.
 
-## Plán vykreslení dalších forem (TODO, F1)
+## Vykreslení vegetace
 
-1. **Krok 1 – SDF podle formy** ve stejné mřížce buněk jako palmy (rozšířit buňku na typ + index):
-   pandán (kmen + opěrné kořeny + trsy mečovitých listů), keř (polokoule z elipsoidů s šumem a
-   průsvitem), strom (kmen a hlavní větve z generátoru tvaru jako kapsle, koruna jako shluky listových
-   „oblaků“ s propustností), mangrove (chůdovité kořeny jako oblouky kapslí). Stíny a odrazy zdarma
-   přes existující trasování.
-2. **Krok 2 – stébla a listy jako geometrie**: compute shader generuje z hustotních polí jednotlivá
-   stébla (Bézierova stébla, vítr, dotyk hráče) a z generátoru tvaru jednotlivé listy blízko kamery;
-   dál LOD se stejnou siluetou, barvou a propustností (statisticky správná náhrada).
-3. **Krok 3 – BLAS/TLAS**: jakmile bude ray query (`Features::EXPERIMENTAL_RAY_QUERY`), přesun
-   geometrie do akceleračních struktur, hybridní raster + trasování.
-4. **Materiály**: listy jako tenký průsvitný povrch s difuzní propustností a voskovou vrstvou
-   (PROSPECT), kůra s mikrogeometrií (praskliny, šupiny, lišejníky podle vlhkosti a stáří), suché a
-   hnědnoucí listy podle věku a stresu.
+**Stav (prosinec 2026):** stromy, keře, pandány a mangrovy se kreslí jako skutečná geometrie
+vygenerovaná z růstu (`src/eco/shape.rs`, renderer `src/veg.rs`, shader `src/shaders/veg.wgsl`):
+
+- kostra: kolonizace prostoru v obalu koruny podle architektury (Aubréville = patra větví u *Terminalia*,
+  Massart = kuželovitá koruna u *Casuarina*), keře z více stonků, pandán s vidličnatým větvením,
+  opěrnými kořeny a suknicí suchých listů, kořenovník s chůdovitými kořeny; tloušťka větví podle
+  pipe modelu (n = 2,3);
+- listy: jednotlivé polygony s obrysem podle typu listu, prohnutím podél žilky a prověšením, v růžicích
+  na koncích a podél tenkých větviček ve vnějším plášti koruny; počet listů v růžici z listové plochy;
+- 2 tvarové varianty na druh × 3 úrovně detailu (do 26 m každý list, do 95 m méně a větších listů,
+  dál siluetní úroveň se stejnou listovou plochou); instance s otočením, měřítkem a náklonem;
+- rasterizace do vlastního cíle (barva + vzdálenost), složení s ray-marchovanou scénou podle vzdálenosti,
+  stínová mapa ze slunce (2048², ostrov) pro stíny vegetace na terénu, palmách i na sobě;
+- materiál: list s difuzní propustností (prosvícení zezadu), voskovým leskem a barevnou variací,
+  kůra s brázdami (Voronoi protažený podél osy) a lišejníkem.
+
+Ladicí klávesy: **G** vypne/zapne vegetaci (srovnání výkonu), **V** starý SDF náhled rozmístění.
+
+Zbývá (další kroky): vítr (pohyb listů a větví), kůra podle druhu (kosočtverečné brázdy *Calophyllum*,
+prstence pandánu), palmy jako geometrie (25–35 listů s ~200 lístky), stébla trav a plazivky z hustotních
+polí, kaskádové stíny pro ostré stíny zblízka, sezónní změny barvy listů, ořez podle zakrytí (Hi-Z),
+porovnání s fotografiemi u každého druhu.
 
 ## Porovnání s fotografiemi
 
