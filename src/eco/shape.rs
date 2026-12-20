@@ -584,21 +584,17 @@ fn finish_tree(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, nodes: &[Node], l
         let ra = if nodes[p].parent.is_none() { r0 * 1.35 } else { r0 };
         m.tube(a, b, ra.max(r1), r1, lod.sides(r1), MAT_BARK, rng.f(), (ao, ao));
     }
-    // listí: listy rostou ve vnějším plášti koruny (za světlem) a podél tenkých větviček;
-    // z každého olistěného uzlu vyráží 2–3 krátké větvičky s vlastní růžicí
+    // Hierarchie jako u skutečného stromu: větev -> větvička (≤ ~1 cm) -> drobná větvička (~3 mm)
+    // -> listy. Na silné větvi list nikdy neroste; z uzlů ve vnějším plášti koruny vyrážejí větvičky.
     let thin = (nodes.iter().map(|nd| nd.radius).fold(0.0, f32::max) * 0.08).clamp(0.01, 0.04);
-    // nižší LOD: méně olistěných větviček, jejich plocha se dorovná většími listy (Lod::area_mul)
-    let twigs_per = match lod {
-        Lod::Full => 3,
-        Lod::Mid => 1,
-        Lod::Far => 0,
-    };
+    // nižší LOD: méně větviček, jejich listová plocha se dorovná většími listy (Lod::area_mul)
+    let twigs_per = 1;
     for i in 0..n {
         let Some(p) = nodes[i].parent else { continue };
         let tip = nodes[i].children == 0;
         let rel = ((nodes[i].pos - center).length() / extent).clamp(0.0, 1.2);
         let shell = rel > 0.5 && nodes[i].radius < thin * 3.0;
-        // patrové stromy (Aubréville, Terminalia): růžice listů i podél vnější poloviny vodorovných větví
+        // patrové stromy (Aubréville, Terminalia): větvičky i podél vnější poloviny vodorovných větví
         let tier = sp.form.architecture == "Aubréville" && nodes[i].depth >= 2;
         if !(tip || nodes[i].radius < thin || shell || tier) {
             continue;
@@ -607,18 +603,46 @@ fn finish_tree(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, nodes: &[Node], l
         let ao = 0.35 + 0.65 * relc;
         let dir = (nodes[i].pos - nodes[p].pos).try_normalize().unwrap_or(Vec3::Y);
         let _ = &kids_dir;
-        foliage(m, sp, rng, nodes[i].pos, dir, lod, relc, ao);
         let outward = (nodes[i].pos - center).try_normalize().unwrap_or(Vec3::Y);
-        for _ in 0..twigs_per {
-            let t = 0.2 + 0.7 * rng.f();
-            let start = nodes[p].pos + (nodes[i].pos - nodes[p].pos) * t;
-            let d2 = (outward * 0.6 + dir * 0.3 + rng.unit() * 0.5 + Vec3::Y * 0.25).normalize_or_zero();
-            let len = (extent * 0.05).clamp(0.1, 0.45) * (0.6 + 0.6 * rng.f());
-            let end = start + d2 * len;
-            if lod == Lod::Full {
-                m.tube(start, end, 0.006, 0.0035, 3, MAT_BARK, rng.f(), (ao, ao));
-            }
-            foliage(m, sp, rng, end, d2, lod, relc, ao);
+        // větvička vyrůstá z boku větve (ne z její osy): bod na povrchu segmentu
+        let r_parent = nodes[i].radius;
+        let k = if tip { twigs_per + 1 } else { twigs_per };
+        for _ in 0..k {
+            let t = if tip { 0.4 + 0.6 * rng.f() } else { 0.15 + 0.8 * rng.f() };
+            let axis_pt = nodes[p].pos + (nodes[i].pos - nodes[p].pos) * t;
+            let side = (perp(dir) * (rng.f() - 0.5) + dir.cross(perp(dir)) * (rng.f() - 0.5) + outward * 0.6).normalize_or_zero();
+            let start = axis_pt + side * r_parent * 0.8;
+            let d2 = (outward * 0.5 + side * 0.45 + dir * 0.35 + Vec3::Y * 0.2).normalize_or_zero();
+            let len = (extent * 0.07).clamp(0.15, 0.6) * (0.6 + 0.6 * rng.f());
+            let r0 = (r_parent * 0.5).clamp(0.004, 0.012);
+            twig(m, sp, rng, start, d2, len, r0, lod, relc, ao, 0);
+        }
+    }
+}
+
+/// Větvička: zúžený válec, na konci růžice listů, z boku 1–2 drobné větvičky (rekurzivně, 2 úrovně),
+/// podél ní jednotlivé listy. Listy rostou jen na větvičkách.
+#[allow(clippy::too_many_arguments)]
+fn twig(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, start: Vec3, dir: Vec3, len: f32, r0: f32, lod: Lod, outer: f32, ao: f32, level: u32) {
+    // větvička se mírně stáčí vzhůru ke světlu
+    let mid = start + dir * (len * 0.5) + Vec3::Y * (len * 0.06);
+    let end = start + dir * len + Vec3::Y * (len * 0.12);
+    let r1 = (r0 * 0.55).max(0.0025);
+    if lod != Lod::Far {
+        let sides = if lod == Lod::Full { 4 } else { 3 };
+        m.tube(start, mid, r0, (r0 + r1) * 0.5, sides, MAT_BARK, rng.f(), (ao, ao));
+        m.tube(mid, end, (r0 + r1) * 0.5, r1, sides, MAT_BARK, rng.f(), (ao, ao));
+    }
+    let tdir = (end - mid).normalize_or_zero();
+    foliage(m, sp, rng, end, tdir, lod, outer, ao);
+    if level < 1 {
+        let n_side = 1;
+        for k in 0..n_side {
+            let t = 0.35 + 0.4 * (k as f32 + rng.f()) / n_side as f32;
+            let p = start + (end - start) * t;
+            let s = (perp(tdir) * (if k % 2 == 0 { 1.0 } else { -1.0 }) + rng.unit() * 0.3).normalize_or_zero();
+            let d = (tdir * 0.6 + s * 0.6 + Vec3::Y * 0.15).normalize_or_zero();
+            twig(m, sp, rng, p, d, len * 0.45, (r0 * 0.6).max(0.0025), lod, outer, ao, level + 1);
         }
     }
 }
