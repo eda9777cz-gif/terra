@@ -60,6 +60,10 @@ pub struct Renderer {
     taa_pipe: wgpu::RenderPipeline,
     post_pipe: wgpu::RenderPipeline,
     eye_pipe: wgpu::ComputePipeline,
+    retina_pipe: wgpu::RenderPipeline,
+    /// mapa vybělení sítnice (paobrazy), ping-pong
+    retina_view: [wgpu::TextureView; 2],
+    _retina: [wgpu::Texture; 2],
     scene_bg: wgpu::BindGroup,
     sky_pipe: wgpu::RenderPipeline,
     sky_bg: wgpu::BindGroup,
@@ -112,6 +116,7 @@ struct Targets {
     taa_bg: [wgpu::BindGroup; 2],
     eye_bg: [wgpu::BindGroup; 2],
     post_bg: [wgpu::BindGroup; 2],
+    retina_bg: [wgpu::BindGroup; 2],
 }
 
 fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
@@ -319,6 +324,22 @@ impl Renderer {
         });
         let taa_pipe = fs_pipeline(&device, "taa", &taa_mod, HDR_FORMAT);
         let post_pipe = fs_pipeline(&device, "post", &post_mod, out_format);
+        let retina_mod = shader(&device, "sitnice", include_str!("shaders/retina.wgsl"));
+        let retina_pipe = fs_pipeline(&device, "sitnice", &retina_mod, HDR_FORMAT);
+        let retina = [0, 1].map(|_| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("sitnice"),
+                size: wgpu::Extent3d { width: 192, height: 108, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        });
+        let retina_view = [retina[0].create_view(&Default::default()), retina[1].create_view(&Default::default())];
         let eye_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("eye"),
             layout: None,
@@ -502,6 +523,9 @@ impl Renderer {
             taa_pipe,
             post_pipe,
             eye_pipe,
+            retina_pipe,
+            retina_view,
+            _retina: retina,
             scene_bg,
             sky_pipe,
             sky_bg,
@@ -609,10 +633,24 @@ impl Renderer {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hist_view[i]) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 3, resource: self.eye_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.retina_view[i]) },
                 ],
             })
         });
-        self.targets = Some(Targets { w, h, _veg_tex: veg_tex, veg_view, _veg_depth: veg_depth, veg_depth_view, scene_g1, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg });
+        // sítnice: čte aktuální obraz (historie i) a předchozí stav (1-i), zapisuje do i
+        let retina_bg = [0usize, 1].map(|i| {
+            d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sitnice"),
+                layout: &self.retina_pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hist_view[i]) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.retina_view[1 - i]) },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.eye_buf.as_entire_binding() },
+                ],
+            })
+        });
+        self.targets = Some(Targets { w, h, _veg_tex: veg_tex, veg_view, _veg_depth: veg_depth, veg_depth_view, scene_g1, _hdr: hdr, hdr_view, _hist: hist, hist_view, taa_bg, eye_bg, post_bg, retina_bg });
         self.reset = true;
     }
 
@@ -754,6 +792,7 @@ impl Renderer {
             cp.set_bind_group(0, &t.eye_bg[cur], &[]);
             cp.dispatch_workgroups(1, 1, 1);
         }
+        pass(&mut enc, &self.retina_view[cur], &self.retina_pipe, &t.retina_bg[cur], None);
         pass(&mut enc, out, &self.post_pipe, &t.post_bg[cur], ts(8));
         if let Some(tm) = timing {
             enc.resolve_query_set(&tm.qs, 0..12, &tm.resolve, 0);

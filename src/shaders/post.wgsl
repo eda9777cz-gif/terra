@@ -3,6 +3,8 @@
 @group(0) @binding(1) var hist: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var<storage, read> eye: array<f32, 4>;
+// lokální vybělení pigmentu čípků (retina.wgsl) – paobrazy
+@group(0) @binding(4) var retina: texture_2d<f32>;
 
 fn aces(x: vec3f) -> vec3f {
   let a = 2.51;
@@ -31,6 +33,46 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   }
   c += glare * 0.012 * (pupil / 4.0);
 
+  // závojové oslnění od slunce (Stiles-Holladay: L = 10·E/θ², θ ve stupních) a koróna
+  let tanf = g.cam_pos.w;
+  let ndc = vec2f(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+  let rd = normalize(g.cam_fwd.xyz + g.cam_right.xyz * ndc.x * tanf * aspect + g.cam_up.xyz * ndc.y * tanf);
+  let Ls = g.sun_dir.xyz;
+  if (Ls.y > -0.02) {
+    // viditelnost slunce: jas obrazu v místě slunce (zakrytí mraky, stromy, terénem)
+    let z = dot(Ls, g.cam_fwd.xyz);
+    var vis = 0.5 * (1.0 - 0.9 * g.sky_amb.w); // slunce mimo obraz: odhad podle oblačnosti
+    if (z > 0.05) {
+      let sx = dot(Ls, g.cam_right.xyz) / (z * tanf * aspect);
+      let sy = dot(Ls, g.cam_up.xyz) / (z * tanf);
+      let uvs = vec2f(sx * 0.5 + 0.5, 0.5 - sy * 0.5);
+      if (all(uvs > vec2f(0.0)) && all(uvs < vec2f(1.0))) {
+        var sl = 0.0;
+        for (var k = 0; k < 5; k++) {
+          let o = vec2f(f32(k % 3) - 1.0, f32(k / 3) - 0.5) * 0.0015;
+          sl = max(sl, luminance(textureSampleLevel(hist, samp, uvs + o, 0.0).rgb));
+        }
+        vis = clamp(sl / 25000.0, 0.0, 1.0);
+      }
+    }
+    let cosA = dot(rd, Ls);
+    let theta = max(degrees(acos(clamp(cosA, -1.0, 1.0))), 0.6);
+    let E = luminance(g.sun_e.rgb) * vis * max(dot(g.cam_fwd.xyz, Ls), 0.0);
+    // paprsky koróny (řasy a čočka) blízko slunce
+    let side = normalize(cross(Ls, vec3f(0.0, 1.0, 0.0)));
+    let upv = cross(side, Ls);
+    let phi = atan2(dot(rd, upv), dot(rd, side));
+    let rays = 1.0 + 0.8 * pow(abs(cos(phi * 9.0 + 0.7)), 60.0) * smoothstep(12.0, 1.0, theta);
+    let veil = 10.0 * E / (theta * theta) * rays * (pupil / 4.0);
+    c += normalize(g.sun_e.rgb + vec3f(1e-6)) * veil * 0.577 * min(1.0, 3.0 / max(theta, 1.0));
+  }
+
+  // paobraz: lokálně vybělené čípky reagují slaběji (normováno průměrným vybělením, takže
+  // rovnoměrné denní vybělení obraz neztmaví – to řeší adaptace); kanály zvlášť -> doplňkové barvy
+  let pl = textureSampleLevel(retina, samp, in.uv, 0.0).rgb;
+  let pg = clamp(eye[2], 0.0, 0.95);
+  c *= clamp((vec3f(1.0) - pl) / (1.0 - pg), vec3f(0.05), vec3f(1.6));
+
   // skotopické vidění (tyčinky): jas dle Larson et al., modrý posun a ztráta barev
   let X = dot(c, vec3f(0.4124, 0.3576, 0.1805));
   let Y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
@@ -47,6 +89,13 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   // jemná vinětace a zaměřovací bod
   let d = in.uv - 0.5;
   o *= 1.0 - dot(d, d) * 0.25;
+  // přivřená víčka při oslnění: rozmazané tmavé okraje nahoře a dole
+  let sq = eye[3];
+  if (sq > 0.01) {
+    let top = smoothstep(1.0 - 0.38 * sq, 1.0 - 0.38 * sq + 0.14, 1.0 - in.uv.y);
+    let bot = smoothstep(1.0 - 0.30 * sq, 1.0 - 0.30 * sq + 0.14, in.uv.y);
+    o *= 1.0 - 0.85 * max(top, bot);
+  }
   let pc = (in.uv - 0.5) * vec2f(aspect, 1.0);
   if (length(pc) < 0.0022) { o = mix(o, vec3f(0.95), 0.8); }
   return vec4f(o, 1.0);

@@ -76,8 +76,10 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
   písek u vody (GGX), vlnky v písku, skála s lišejníkem, tráva ve vnitrozemí.
 - **Měření GPU a dynamické rozlišení**: timestamp queries po průchodech, sky-view LUT se přepočítává každý 8. snímek, řízení interního rozlišení podle času GPU.
 - **TAA** s Haltonovým jitterem a reprojekcí (antialiasing + odšumění mraků).
-- **Oko**: adaptace na jas (rychlá na světlo, pomalejší do tmy), velikost zornice (Moon-Spencer),
-  jednoduchý glare kolem jasných zdrojů, mezopické/skotopické vidění (Purkyňův posun, ztráta barev).
+- **Oko**: nervová adaptace (rychlá na světlo, pomalá fáze čípků a tyčinek do tmy), zornice (Moon-Spencer)
+  s časovou odezvou svěrače, vybělení fotopigmentu čípků podle Rushtona a Henryho – lokální mapa sítnice
+  dává paobrazy s doplňkovými barvami po pohledu do slunce, závojové oslnění od slunce (Stiles-Holladay)
+  s ohledem na zakrytí a koróna, přivření víček při oslnění, mezopické/skotopické vidění (Purkyňův posun).
 - **Systém rostlin (`src/eco/`, data `data/flora/`)**: 49 druhů tropického ostrova ze zdrojů (RON, odhady
   označené `odhad: true`), 8 zón od moře do vnitrozemí, rozmístění podle terénu, vzdálenosti od pobřeží,
   expozice vůči pasátu, solné spršky, slanosti, vlhkosti, živin a stínu (~1 800 instancí + hustotní pole
