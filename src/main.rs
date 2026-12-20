@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod audio;
 mod obstacles;
 mod fauna;
 mod sand;
@@ -45,6 +46,8 @@ struct Args {
     frames: u32,
     /// vykreslit tělo hráče (náhled pohledu z první osoby)
     body: bool,
+    /// offline zvuk do WAV
+    wav: Option<String>,
 }
 
 /// Limity zařízení: výchozí, ale větší buffery pro geometrii vegetace (až 1 GiB, pokud GPU dovolí).
@@ -59,7 +62,7 @@ fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { shot: None, w: 1280, h: 720, tod: 9.0, weather: 0, seed: 7, cam: None, frames: 24, body: false };
+    let mut a = Args { shot: None, w: 1280, h: 720, tod: 9.0, weather: 0, seed: 7, cam: None, frames: 24, body: false, wav: None };
     let v: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < v.len() {
@@ -72,6 +75,7 @@ fn parse_args() -> Args {
             "--weather" => a.weather = next.parse().unwrap_or(a.weather),
             "--seed" => a.seed = next.parse().unwrap_or(a.seed),
             "--frames" => a.frames = next.parse().unwrap_or(a.frames),
+            "--wav" => a.wav = Some(next),
             "--body" => {
                 a.body = true;
                 i += 1;
@@ -293,6 +297,9 @@ struct App {
     auto_res: bool,
     max_scale: f32,
     log_t: f32,
+    /// procedurální zvuk (stream musí žít)
+    audio: Option<(cpal::Stream, audio::Shared)>,
+    listener: audio::Listener,
 }
 
 impl App {
@@ -416,6 +423,17 @@ impl App {
             let sun_y = self.world.sky.sun_dir.y;
             self.world.fauna.step(step, &self.world.terrain, self.player.pos, ps, sun_y);
             self.world.fauna.stamp_burrows(&mut self.world.sand, &self.world.terrain, self.player.pos);
+            if let Some((_, sh)) = &self.audio {
+                let pos = self.player.eye();
+                let right = (self.player.yaw.cos(), self.player.yaw.sin());
+                // hustota korun v okolí: kmeny do 15 m
+                let near = self.world.obstacles.trunks.iter().filter(|t| (t.base.x - pos.x).hypot(t.base.z - pos.z) < 15.0).count();
+                let leaves = (near as f32 / 6.0).min(1.0);
+                if let Ok(mut p) = sh.lock() {
+                    let w = &self.world.weather;
+                    self.listener.step(&self.world.terrain, pos, right, self.time_s, step, w.wave_amp, w.wind, leaves, &mut p);
+                }
+            }
             let wv = Vec3::new(self.world.weather.wind_dir.cos(), 0.0, self.world.weather.wind_dir.sin()) * self.world.weather.wind;
             self.world.birds.step(step, &self.world.terrain, wv);
             self.acc -= step;
@@ -616,6 +634,14 @@ impl ApplicationHandler for App {
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
     let args = parse_args();
+    if let Some(path) = &args.wav {
+        let world = World::new(args.seed, args.tod, args.weather);
+        let pos = args.cam.map(|c| Vec3::new(c[0], c[1], c[2])).unwrap_or(Vec3::new(-150.0, 0.0, -70.0));
+        let pos = Vec3::new(pos.x, world.terrain.height_at(pos.x, pos.z).max(0.0) + 1.6, pos.z);
+        let w = &world.weather;
+        audio::render_wav(path, 20.0, &world.terrain, pos, w.wave_amp, w.wind, 0.5);
+        return;
+    }
     if args.shot.is_some() {
         headless(&args);
         return;
@@ -642,6 +668,8 @@ fn main() {
         auto_res: true,
         max_scale: 0.67,
         log_t: 0.0,
+        audio: audio::start(),
+        listener: audio::Listener::new(),
     };
     el.run_app(&mut app).unwrap();
 }
