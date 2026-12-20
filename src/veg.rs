@@ -181,13 +181,23 @@ impl VegRenderer {
             idata.push([leaf[0], leaf[1], leaf[2], s.appearance.leaf_transmittance]);
             idata.push([bark[0], bark[1], bark[2], s.appearance.leaf_gloss]);
             idata.push([p.lean[0], p.lean[1], p.height.max(0.5), if palm { 1.0 } else { 0.0 }]);
+            let b = &s.appearance.bark;
+            let pat = match b.pattern {
+                crate::eco::species::BarkPattern::Fissured => 0.0,
+                crate::eco::species::BarkPattern::Diamond => 1.0,
+                crate::eco::species::BarkPattern::Smooth => 2.0,
+                crate::eco::species::BarkPattern::Plated => 3.0,
+                crate::eco::species::BarkPattern::Ringed => 4.0,
+                crate::eco::species::BarkPattern::Scaly => 5.0,
+            };
+            idata.push([pat, b.scale_m.max(0.005) / sy.max(0.1), b.depth, b.lichen]);
             let r = (p.height * 0.6).max(p.crown_radius * 1.2) + 1.0 + if palm { 5.0 } else { 0.0 };
             let lc = if palm { Vec3::new(p.lean[0], 0.0, p.lean[1]) * p.height * 0.4 } else { Vec3::ZERO };
             insts.push(Inst { center: pos + lc + Vec3::new(0.0, p.height * 0.5, 0.0), radius: r, proto });
             has_palms |= palm;
         }
         if idata.is_empty() {
-            idata.extend_from_slice(&[[0.0; 4]; 6]);
+            idata.extend_from_slice(&[[0.0; 4]; 7]);
         }
         log::info!(
             "vegetace (geometrie): {} prototypu, {} vrcholu, {} trojuhelniku, {} instanci, {:.2} s",

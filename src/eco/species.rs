@@ -284,6 +284,43 @@ pub struct Appearance {
     pub leaf_gloss: f32,
     pub prospect: Option<Prospect>,
     pub seasonal: String,
+    /// vzhled povrchu kůry pro renderer
+    #[serde(default)]
+    pub bark: BarkLook,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+pub enum BarkPattern {
+    /// podélné brázdy a hřbety (Voronoi protažený podél kmene)
+    #[default]
+    Fissured,
+    /// kosočtverečné (loďkovité) brázdy – Calophyllum
+    Diamond,
+    /// hladká kůra se světlými lenticelami a skvrnami
+    Smooth,
+    /// odlupující se plátky
+    Plated,
+    /// prstence listových jizev (palmy, pandán)
+    Ringed,
+    /// hrubé podélné šupiny – Casuarina
+    Scaly,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BarkLook {
+    pub pattern: BarkPattern,
+    /// typická velikost prvku vzoru (m)
+    pub scale_m: f32,
+    /// hloubka brázd 0..1
+    pub depth: f32,
+    /// pokryv lišejníkem 0..1
+    pub lichen: f32,
+}
+
+impl Default for BarkLook {
+    fn default() -> Self {
+        BarkLook { pattern: BarkPattern::Fissured, scale_m: 0.08, depth: 0.5, lichen: 0.2 }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

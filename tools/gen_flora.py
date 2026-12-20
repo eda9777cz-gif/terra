@@ -877,6 +877,44 @@ for s_ in SPECIES:
                 s_["sources"].append(src(part["source"], s_["latin"]))
         s_["gameplay"]["nutrition"] = parts
 
+# vzhled kůry podle referencí (docs/reference_vegetace.md) a popisů ve zdrojích
+BARK = {
+    "calophyllum_inophyllum": ("Diamond", 0.07, 0.6, 0.45),
+    "terminalia_catappa": ("Fissured", 0.05, 0.45, 0.25),
+    "hibiscus_tiliaceus": ("Smooth", 0.04, 0.2, 0.3),
+    "pisonia_grandis": ("Smooth", 0.06, 0.15, 0.35),
+    "casuarina_equisetifolia": ("Scaly", 0.06, 0.7, 0.15),
+    "cocos_nucifera": ("Ringed", 0.06, 0.35, 0.1),
+    "pandanus_tectorius": ("Ringed", 0.03, 0.4, 0.05),
+    "barringtonia_asiatica": ("Smooth", 0.05, 0.25, 0.3),
+    "cordia_subcordata": ("Fissured", 0.04, 0.55, 0.25),
+    "thespesia_populnea": ("Fissured", 0.04, 0.6, 0.3),
+    "heliotropium_foertherianum": ("Fissured", 0.05, 0.8, 0.2),
+    "guettarda_speciosa": ("Smooth", 0.04, 0.25, 0.3),
+    "morinda_citrifolia": ("Smooth", 0.03, 0.2, 0.2),
+    "artocarpus_altilis": ("Smooth", 0.05, 0.2, 0.25),
+    "ficus_tinctoria": ("Smooth", 0.05, 0.15, 0.3),
+    "rhizophora_mucronata": ("Plated", 0.05, 0.5, 0.15),
+    "rhizophora_mangle": ("Plated", 0.05, 0.5, 0.15),
+    "bruguiera_gymnorrhiza": ("Fissured", 0.04, 0.5, 0.15),
+    "avicennia_marina": ("Plated", 0.04, 0.3, 0.2),
+    "pemphis_acidula": ("Fissured", 0.02, 0.7, 0.2),
+    "hippomane_mancinella": ("Fissured", 0.04, 0.5, 0.25),
+    "coccoloba_uvifera": ("Plated", 0.04, 0.4, 0.2),
+}
+for s_ in SPECIES:
+    b = BARK.get(s_["id"])
+    if b:
+        s_["appearance"]["bark"] = {"pattern": "@" + b[0], "scale_m": b[1], "depth": b[2], "lichen": b[3]}
+        s_["estimates"].append({"field": "appearance.bark", "odhad": True, "reason": "vzor kůry podle referenčních fotografií (docs/reference_vegetace.md) a slovního popisu kůry ve zdrojích; rozměry odhad"})
+    else:
+        s_["appearance"]["bark"] = {"pattern": "@Fissured", "scale_m": 0.05, "depth": 0.4, "lichen": 0.2}
+        s_["estimates"].append({"field": "appearance.bark", "odhad": True, "reason": "výchozí vzor kůry (podélné brázdy), druh nemá ověřený popis kůry"})
+# přesličník: jehlicovité větévky jsou šedozelené, ne černé (reference)
+for s_ in SPECIES:
+    if s_["id"] == "casuarina_equisetifolia":
+        s_["appearance"]["leaf_rgb"] = (R(0.07, 0.11, 0.05), R(0.12, 0.16, 0.08))
+
 # anatomické barvy byly vybrány z fotografií v sRGB -> převod do lineárního RGB
 def srgb_lin(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4

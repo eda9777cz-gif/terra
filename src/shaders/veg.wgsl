@@ -32,17 +32,19 @@ struct VOut {
   @location(5) @interpolate(flat) leaf: vec4f,
   @location(6) @interpolate(flat) bark: vec4f,
   @location(7) lp: vec3f,
+  @location(8) loc: vec3f,
+  @location(9) @interpolate(flat) barkp: vec4f,
 };
 
 @vertex
 fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   let i = vis[ii];
-  let c0 = vinst[i * 6u];
-  let c1 = vinst[i * 6u + 1u];
-  let c2 = vinst[i * 6u + 2u];
+  let c0 = vinst[i * 7u];
+  let c1 = vinst[i * 7u + 1u];
+  let c2 = vinst[i * 7u + 2u];
   var wp = c0.xyz * v.pos.x + c1.xyz * v.pos.y + c2.xyz * v.pos.z + vec3f(c0.w, c1.w, c2.w);
   // palmy: kvadratický náklon kmene (shodný se SDF palmou a kolizí hráče)
-  let e = vinst[i * 6u + 5u];
+  let e = vinst[i * 7u + 5u];
   if (e.w > 0.5) {
     let hy0 = max(wp.y - c1.w, 0.0);
     wp += vec3f(e.x, 0.0, e.y) * hy0 * hy0 / e.z;
@@ -71,30 +73,70 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
   o.mat = v.packed & 255u;
   o.var_ao = vec2f(f32((v.packed >> 8u) & 255u), f32((v.packed >> 16u) & 255u)) / 255.0;
   o.t = f32(v.packed >> 24u) / 255.0;
-  o.leaf = vinst[i * 6u + 3u];
-  o.bark = vinst[i * 6u + 4u];
+  o.leaf = vinst[i * 7u + 3u];
+  o.bark = vinst[i * 7u + 4u];
   o.lp = v.pos + vec3f(f32(i) * 7.31, 0.0, f32(i) * 3.17);
+  o.loc = v.pos;
+  o.barkp = vinst[i * 7u + 6u];
   return o;
 }
 
-// kůra: podélné brázdy a plátky (Voronoi protažený podél osy), lišejník
-fn barkPattern(p: vec3f) -> vec2f {
-  let q = vec2f((p.x + p.z) * 7.0, p.y * 2.2);
+fn voronoi2(q: vec2f) -> vec3f {
   let i = floor(q);
   let f = q - i;
   var d1 = 9.0;
   var d2 = 9.0;
+  var id = 0.0;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      let g = vec2f(f32(x), f32(y));
-      let o = vec2f(hash12(i + g), hash12(i + g + 17.3));
-      let d = length(g + o - f);
-      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+      let gg = vec2f(f32(x), f32(y));
+      let o = vec2f(hash12(i + gg), hash12(i + gg + 17.3));
+      let d = length(gg + o - f);
+      if (d < d1) { d2 = d1; d1 = d; id = hash12(i + gg + 5.1); } else if (d < d2) { d2 = d; }
     }
   }
-  let fissure = smoothstep(0.0, 0.12, d2 - d1);
-  let lichen = smoothstep(0.62, 0.75, fbm3(p * 3.0, 3));
-  return vec2f(fissure, lichen);
+  return vec3f(d1, d2, id);
+}
+
+// Vzor kůry podle druhu (BarkLook): x = jas povrchu, y = brázda 0..1 (tmavá, hluboká).
+// u = obvod kmene (m), v = podél kmene (m); sc = velikost prvku, dp = hloubka.
+fn barkPattern(u: f32, v: f32, pat: f32, sc: f32, dp: f32, wp: vec3f) -> vec2f {
+  var bright = 1.0;
+  var groove = 0.0;
+  if (pat < 0.5) {
+    // podélné brázdy: Voronoi protažený 1 : 3 podél kmene
+    let vo = voronoi2(vec2f(u / sc, v / (sc * 3.0)));
+    groove = 1.0 - smoothstep(0.0, 0.18, vo.y - vo.x);
+    bright = 0.85 + 0.3 * vo.z;
+  } else if (pat < 1.5) {
+    // kosočtverečné brázdy: dvě sady šikmých rýh
+    let a = abs(fract((u + v * 0.4) / sc) - 0.5);
+    let b = abs(fract((u - v * 0.4) / sc + 0.37) - 0.5);
+    groove = 1.0 - smoothstep(0.03, 0.12, min(a, b) + (noise2(vec2f(u, v) * 12.0) - 0.5) * 0.06);
+    bright = 0.85 + 0.25 * hash12(floor(vec2f((u + v * 0.4) / sc, (u - v * 0.4) / sc)));
+  } else if (pat < 2.5) {
+    // hladká kůra: skvrny, vodorovné lenticely
+    let m = fbm2(vec2f(u, v) * 3.0 / sc * 0.1, 3);
+    let len = smoothstep(0.86, 0.9, noise2(vec2f(u * 9.0 / sc, v * 40.0 / sc)));
+    bright = 0.8 + 0.4 * m + 0.25 * len;
+    groove = 0.1 * (1.0 - m);
+  } else if (pat < 3.5) {
+    // odlupující se plátky: izotropní buňky s různým odstínem
+    let vo = voronoi2(vec2f(u, v) / sc);
+    groove = 1.0 - smoothstep(0.0, 0.1, vo.y - vo.x);
+    bright = 0.7 + 0.55 * vo.z;
+  } else if (pat < 4.5) {
+    // prstence listových jizev + podélná vlákna
+    let r = fract(v / sc);
+    groove = smoothstep(0.75, 0.95, r) * (1.0 - smoothstep(0.95, 1.0, r));
+    bright = 0.85 + 0.2 * noise2(vec2f(u * 40.0, v * 3.0));
+  } else {
+    // hrubé podélné šupiny
+    let vo = voronoi2(vec2f(u / sc, v / (sc * 2.0)));
+    groove = 1.0 - smoothstep(0.0, 0.25, vo.y - vo.x);
+    bright = 0.75 + 0.4 * vo.z;
+  }
+  return vec2f(bright, groove * dp);
 }
 
 @fragment
@@ -129,10 +171,15 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = 0.15;
     rough = 0.9;
   } else {
-    let bp = barkPattern(in.wp);
+    // souřadnice po obvodu a podél kmene v prostoru prototypu (kmen = osa Y)
+    let rl = max(length(in.loc.xz), 0.02);
+    let u = atan2(in.loc.z, in.loc.x) * rl;
+    let bp = barkPattern(u, in.loc.y, in.barkp.x, in.barkp.y, in.barkp.z, in.wp);
     let base = select(in.bark.rgb, in.bark.rgb * vec3f(1.3, 1.2, 1.05), in.mat == 3u);
-    albedo = base * 0.6 * (0.45 + 0.65 * bp.x) * (0.85 + 0.3 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
-    albedo = mix(albedo, vec3f(0.42, 0.44, 0.36), bp.y * 0.5);
+    albedo = base * 0.65 * bp.x * (1.0 - 0.75 * bp.y) * (0.9 + 0.2 * noise2(in.wp.xz * 9.0 + in.wp.y * 4.0));
+    // lišejník: skvrny na návětrné/stinné straně podle vlhkosti
+    let lich = smoothstep(0.6, 0.72, fbm3(in.wp * 2.5, 3)) * in.barkp.w * (1.0 - bp.y);
+    albedo = mix(albedo, vec3f(0.40, 0.43, 0.34), lich);
     rough = 0.9;
   }
   // stíny: terén, mraky, palmy, stínová mapa vegetace

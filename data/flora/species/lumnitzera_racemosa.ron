@@ -70,6 +70,7 @@
         (field: "fire.flammability", odhad: true, reason: "vlhkost a zápalnost odhadnuty podle formy; výhřevnost typická pro dřevo 18–20 MJ/kg"),
         (field: "fire.heat_mj_kg", odhad: true, reason: "vlhkost a zápalnost odhadnuty podle formy; výhřevnost typická pro dřevo 18–20 MJ/kg"),
         (field: "anatomy", odhad: true, reason: "anatomické rozměry odhadnuty podle typu dřeva/pletiva a obecných údajů o tropických dřevinách"),
+        (field: "appearance.bark", odhad: true, reason: "výchozí vzor kůry (podélné brázdy), druh nemá ověřený popis kůry"),
     ],
     habitat: (
         elevation_m: (-0.2, 0.7),
@@ -150,6 +151,12 @@
             cm: 0.008,
         )),
         seasonal: "stálezelený, bez výrazných sezónních změn",
+        bark: (
+            pattern: Fissured,
+            scale_m: 0.05,
+            depth: 0.4,
+            lichen: 0.2,
+        ),
     ),
     mechanics: (
         wood_density_kg_m3: 900.0,
