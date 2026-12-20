@@ -1,6 +1,8 @@
 # Fauna: procedurální živočichové a jejich simulace (návrh)
 
-Stav: **návrh** (prosinec 2026). Fauna se staví stejně jako flóra: data o druhu (RON se zdroji,
+Stav (20. 12. 2026): **první druh implementován** – krab duch rohooký (`data/fauna/species/ocypode_ceratophthalma.ron`,
+`src/fauna.rs`): data se zdroji, populace v buňkách kolem hráče, chování (nora, noc, příboj, útěk), procedurální
+tělo a krokový cyklus. Zbytek dokumentu je návrh. Fauna se staví stejně jako flóra: data o druhu (RON se zdroji,
 odhady označené `odhad: true`) → procedurální tělo → anatomie (vnitřní stavba pro zpracování úlovku)
 → metabolismus a výživa → pohyb → chování → populace v ekosystému. Žádné ručně modelované assety,
 animace ani nahrané zvuky. Vize projektu: `docs/VIZE.md`.

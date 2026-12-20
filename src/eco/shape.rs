@@ -94,6 +94,13 @@ fn perp(d: Vec3) -> Vec3 {
 }
 
 impl PlantMesh {
+    /// Připojí jinou síť (indexy se posunou).
+    pub fn append(&mut self, o: &PlantMesh) {
+        let base = self.verts.len() as u32;
+        self.verts.extend_from_slice(&o.verts);
+        self.idx.extend(o.idx.iter().map(|i| i + base));
+    }
+
     pub(crate) fn push(&mut self, pos: Vec3, nrm: Vec3, packed: u32, t: f32) -> u32 {
         let tq = ((t.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 24;
         self.verts.push(Vertex { pos: pos.to_array(), nrm: oct_encode(nrm.try_normalize().unwrap_or(Vec3::Y)), packed: (packed & 0x00FF_FFFF) | tq });

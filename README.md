@@ -94,6 +94,10 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **Písek** (`src/sand.rs`): stopy bosých chodidel z krokového cyklu (hloubka podle vlhkosti a zatížení,
   val z vytlačeného písku, sesuv podle úhlu vnitřního tření 33° / vlhký písek strmější), smývání v příboji,
   zblízka jednotlivá zrna (křemen, korál, tmavé minerály, foraminifery), úlomky lastur a třpyt krystalů.
+- **Fauna (první vlna, `src/fauna.rs`, data `data/fauna/`)**: krab duch rohooký (*Ocypode ceratophthalma*) –
+  nory na horní pláži, noční aktivita, toulání, vlhčení žaber v příboji, útěk bokem do nory před hráčem
+  (max. 2,1 m/s podle Burrows & Hoyle 1973), procedurální tělo s krokovým cyklem (trojnožka, při sprintu
+  1.–2. pár nohou).
 - **Hráč**: chůze po terénu (realistické rychlosti), přikrčení, brodění, plavání se vztlakem, volný let.
   Procedurální tělo v pohledu z první osoby (`src/body.rs`, antropometrie Drillis-Contini, IK nohou na
   terén, ruce v protifázi, pravá ruka drží kámen), kamera v očích s pohupováním hlavy. Zatím hrubé

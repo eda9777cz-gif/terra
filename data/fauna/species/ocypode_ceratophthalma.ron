@@ -1,0 +1,33 @@
+// Terra – fauna. Formát a návrh: docs/fauna.md. Jednotky: m, m/s, Hz, s; barvy lineární RGB.
+(
+    id: "ocypode_ceratophthalma",
+    latin: "Ocypode ceratophthalma",
+    name_cs: "krab duch rohooký",
+    name_en: "Horned ghost crab",
+    family: "Ocypodidae",
+    body_plan: Decapod,
+    sources: [
+        (key: "burrows1973", cite: "Burrows M., Hoyle G. (1973): The mechanism of rapid running in the ghost crab, Ocypode ceratophthalma. Journal of Experimental Biology 58: 327–349 (max. 2,1 m/s, frekvence nohou až 20 Hz).", url: "https://doi.org/10.1242/jeb.58.2.327"),
+        (key: "pfeiffenberger2021", cite: "Pfeiffenberger J. A., Hsieh S. T. (2021): Autotomy-induced effects on the locomotor performance of the ghost crab Ocypode quadrata. JEB 224 (při vysoké rychlosti běží na 1. a 2. páru nohou, 3. a 4. pár zvednutý).", url: "https://doi.org/10.1242/jeb.233536"),
+        (key: "wildsingapore", cite: "Biodiversity of Singapore: Ocypode ceratophthalmus – trojnožková chůze (nohy 2 a 4 na jedné straně, 3 na druhé), jedna nora na kraba.", url: "https://singapore.biodiversity.online/taxo4254/mainSpace/Ocypode%20ceratophthalmus.html"),
+        (key: "wiki_ghost", cite: "Wikipedie: Ghost crab – převážně noční, vlhčí žábry z vlhkého písku nebo v příboji, mrchožrout a predátor drobných živočichů.", url: "https://en.wikipedia.org/wiki/Ghost_crab"),
+        (key: "cedd_hk", cite: "CEDD Hong Kong: ghost crab ~4 cm, ~2 m/s (~50 délek těla za sekundu).", url: "https://sslo.cedd.gov.hk/en/exploring-more/nature-conservation/eco-logs/exploring-the-intertidal-zones/sandy-shores-usain-bolt/index.html"),
+    ],
+    estimates: [
+        (field: "carapace_width_m", odhad: true, reason: "rozsah dospělců 2,5–5 cm odvozen z údaje ~4 cm (cedd_hk); juvenilní < 2 cm (wildsingapore)"),
+        (field: "density_per_100m2", odhad: true, reason: "hustota nor na horní pláži bez měření pro tento ostrov"),
+        (field: "flee_distance_m", odhad: true, reason: "úniková vzdálenost před člověkem bez citovaného měření"),
+        (field: "colors", odhad: true, reason: "barvy odhadnuty z fotografií (světle písková průsvitná krunýř, bělavá klepeta)"),
+        (field: "walk_speed_m_s", odhad: true, reason: "rychlost klidné chůze odhadem; maximum je z burrows1973"),
+    ],
+    carapace_width_m: (0.025, 0.05),
+    max_speed_m_s: 2.1,
+    walk_speed_m_s: 0.15,
+    max_leg_freq_hz: 20.0,
+    nocturnal: true,
+    day_active_frac: 0.15,
+    flee_distance_m: 7.0,
+    density_per_100m2: 0.8,
+    elevation_m: (0.45, 2.6),
+    colors: (carapace: (0.42, 0.36, 0.25), legs: (0.48, 0.42, 0.3), claws: (0.62, 0.58, 0.5), eyes: (0.03, 0.03, 0.03)),
+)

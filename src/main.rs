@@ -5,6 +5,7 @@
 //!                        --cam x,y,z,yaw,pitch --frames 24
 
 mod atmo;
+mod fauna;
 mod sand;
 mod body;
 mod eco;
@@ -173,6 +174,14 @@ fn headless(args: &Args) {
         let rows = world.sand.take_dirty_rows();
         r.upload_sand(&world.sand, &rows);
     }
+    // krabi: 40 s simulace (jako v noci) s hráčem opodál, aby vylezli z nor
+    for _ in 0..1200 {
+        world.fauna.step(1.0 / 30.0, &world.terrain, pos + Vec3::new(18.0, 0.0, 18.0), 0.0, -0.3);
+    }
+    let near: Vec<_> = world.fauna.crabs.iter().filter(|c| c.state != fauna::CrabState::InBurrow).map(|c| ((c.pos - pos).length(), c.pos)).collect();
+    if let Some(n) = near.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) {
+        log::info!("nejblizsi krab {:.1} m: {:?}", n.0, n.1);
+    }
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shot"),
         size: wgpu::Extent3d { width: args.w, height: args.h, depth_or_array_layers: 1 },
@@ -190,7 +199,7 @@ fn headless(args: &Args) {
     let t0 = Instant::now();
     for i in 0..args.frames {
         world.step(1.0 / 30.0);
-        let body = if args.body {
+        let mut body = if args.body {
             // náhled těla: hráč stojí na místě kamery (oči v její výšce) uprostřed kroku
             let mut pl = Player::new(pos - Vec3::Y * 1.685, yaw);
             pl.pitch = pitch;
@@ -201,6 +210,10 @@ fn headless(args: &Args) {
         } else {
             None
         };
+        let crabs = world.fauna.mesh(&world.terrain, pos);
+        if !crabs.idx.is_empty() {
+            body.get_or_insert_with(Default::default).append(&crabs);
+        }
         r.render(&view, args.w, args.h, cam, &world, 100.0 + i as f32 / 30.0, 1.0 / 30.0, body.as_ref());
     }
     let bpr = (args.w * 4 + 255) / 256 * 256;
@@ -386,6 +399,9 @@ impl App {
                 self.world.sand.crater(&self.world.terrain, p, r, e, self.world.weather.wetness);
             }
             self.world.sand.step(&self.world.terrain, step, 0.35);
+            let ps = Vec3::new(self.player.vel.x, 0.0, self.player.vel.z).length();
+            let sun_y = self.world.sky.sun_dir.y;
+            self.world.fauna.step(step, &self.world.terrain, self.player.pos, ps, sun_y);
             self.acc -= step;
         }
         self.world.sand.recenter(self.player.pos);
@@ -400,13 +416,17 @@ impl App {
         let view = frame.texture.create_view(&Default::default());
         let cam = Camera { pos: self.player.eye(), fwd: self.player.forward(), fov_y: FOV_Y.to_radians() };
         // tělo hráče v pohledu z první osoby (ve volném letu se nekreslí)
-        let body = if self.player.fly {
-            None
+        let mut body = if self.player.fly {
+            eco::shape::PlantMesh::default()
         } else {
             let st = &self.world.stones;
             let held = st.held.map(|i| (st.list[i].pos, st.list[i].radius));
-            Some(body::build(&self.player, &self.world.terrain, held, st.charge.unwrap_or(0.0)))
+            body::build(&self.player, &self.world.terrain, held, st.charge.unwrap_or(0.0))
         };
+        // živočichové se kreslí stejnou cestou jako tělo (dynamická síť ve světových souřadnicích)
+        let crabs = self.world.fauna.mesh(&self.world.terrain, cam.pos);
+        body.append(&crabs);
+        let body = if body.idx.is_empty() { None } else { Some(body) };
         let rows = self.world.sand.take_dirty_rows();
         g.renderer.upload_sand(&self.world.sand, &rows);
         g.renderer.render(&view, g.config.width, g.config.height, cam, &self.world, self.time_s, dt, body.as_ref());

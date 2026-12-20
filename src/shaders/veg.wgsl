@@ -162,6 +162,13 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     trans = in.leaf.w;
     rough = mix(0.6, 0.25, in.bark.w);
     spec = 0.03 + 0.05 * in.bark.w;
+  } else if (in.mat == 7u) {
+    // krunýř kraba ducha: světle pískový, průsvitný chitin; oči (variace 0) černé a lesklé
+    let eye = in.var_ao.x < 0.1;
+    albedo = select(vec3f(0.42, 0.36, 0.25) * (0.85 + 0.3 * noise2(in.wp.xz * 400.0)), vec3f(0.02, 0.02, 0.02), eye);
+    trans = 0.2;
+    rough = select(0.5, 0.15, eye);
+    spec = select(0.04, 0.06, eye);
   } else if (in.mat == 5u) {
     // kůže: barva podle instance, jemné póry a nerovnosti, podpovrchový rozptyl (zábal světla)
     albedo = in.leaf.rgb * (0.92 + 0.12 * noise2(in.wp.xz * 80.0 + in.wp.y * 60.0));
@@ -199,7 +206,9 @@ fn fs_veg(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
   var sh = 0.0;
   if (g.sun_e.g > 0.0) {
     sh = cloudShadow(in.wp) * vegShadow(in.wp + n * 0.08 + L * 0.06);
-    if (sh > 0.01) { sh *= terrainShadow(in.wp + n * 0.05, L); }
+    // stínový paprsek terénu začíná aspoň 15 cm nad zemí (jinak drobné objekty u země – krabi,
+    // stébla, chodidla – „vidí“ terén pod sebou jako překážku)
+    if (sh > 0.01) { sh *= terrainShadow(in.wp + n * 0.05 + vec3f(0.0, 0.15, 0.0), L); }
     if (sh > 0.01) { sh *= palmShadow(in.wp + n * 0.08, L); }
   }
   let ao = in.var_ao.y;

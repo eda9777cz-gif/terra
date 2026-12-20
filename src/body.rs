@@ -16,7 +16,7 @@ pub const HEIGHT: f32 = 1.8;
 /// Končetina jako zobecněný válec s anatomickým profilem: poloměr podél segmentu `prof(t)`,
 /// eliptický průřez (poměr `flat` ve směru `side`), hustší prstence pro hladký obrys.
 #[allow(clippy::too_many_arguments)]
-fn limb(m: &mut PlantMesh, a: Vec3, b: Vec3, side: Vec3, flat: f32, prof: &dyn Fn(f32) -> f32, rings: u32, mat: u32) {
+pub(crate) fn limb(m: &mut PlantMesh, a: Vec3, b: Vec3, side: Vec3, flat: f32, prof: &dyn Fn(f32) -> f32, rings: u32, mat: u32) {
     let d = b - a;
     let len = d.length();
     if len < 1e-4 {
@@ -51,7 +51,7 @@ fn limb(m: &mut PlantMesh, a: Vec3, b: Vec3, side: Vec3, flat: f32, prof: &dyn F
 }
 
 /// Dvoukloubová IK: z kořene `a` k cíli `t` se segmenty `l1`, `l2`, koleno/loket směrem k `pole`.
-fn ik2(a: Vec3, t: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn ik2(a: Vec3, t: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
     let d = t - a;
     let dist = d.length().clamp(0.01, (l1 + l2) * 0.999);
     let dir = d.normalize_or_zero();
