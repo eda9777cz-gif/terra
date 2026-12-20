@@ -613,7 +613,7 @@ fn finish_tree(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, nodes: &[Node], l
             let side = (perp(dir) * (rng.f() - 0.5) + dir.cross(perp(dir)) * (rng.f() - 0.5) + outward * 0.6).normalize_or_zero();
             let start = axis_pt + side * r_parent * 0.8;
             let d2 = (outward * 0.5 + side * 0.45 + dir * 0.35 + Vec3::Y * 0.2).normalize_or_zero();
-            let len = (extent * 0.07).clamp(0.15, 0.6) * (0.6 + 0.6 * rng.f());
+            let len = (extent * 0.12).clamp(0.25, 1.0) * (0.6 + 0.6 * rng.f());
             let r0 = (r_parent * 0.5).clamp(0.004, 0.012);
             twig(m, sp, rng, start, d2, len, r0, lod, relc, ao, 0);
         }
@@ -624,10 +624,10 @@ fn finish_tree(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, nodes: &[Node], l
 /// podél ní jednotlivé listy. Listy rostou jen na větvičkách.
 #[allow(clippy::too_many_arguments)]
 fn twig(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, start: Vec3, dir: Vec3, len: f32, r0: f32, lod: Lod, outer: f32, ao: f32, level: u32) {
-    // větvička se mírně stáčí vzhůru ke světlu
-    let mid = start + dir * (len * 0.5) + Vec3::Y * (len * 0.06);
-    let end = start + dir * len + Vec3::Y * (len * 0.12);
-    let r1 = (r0 * 0.55).max(0.0025);
+    // větvička se stáčí ke světlu a na konci se mírně prohne pod váhou listů
+    let mid = start + dir * (len * 0.5) + Vec3::Y * (len * 0.07);
+    let end = start + dir * len + Vec3::Y * (len * 0.06);
+    let r1 = (r0 * 0.5).max(0.002);
     if lod != Lod::Far {
         let sides = if lod == Lod::Full { 4 } else { 3 };
         m.tube(start, mid, r0, (r0 + r1) * 0.5, sides, MAT_BARK, rng.f(), (ao, ao));
@@ -635,14 +635,37 @@ fn twig(m: &mut PlantMesh, sp: &Species, rng: &mut Rng, start: Vec3, dir: Vec3, 
     }
     let tdir = (end - mid).normalize_or_zero();
     foliage(m, sp, rng, end, tdir, lod, outer, ao);
+    // střídavé listy podél větvičky (spirála 137,5°), každých ~8 cm ve vnější polovině
+    let keep = lod.leaf_keep();
+    let spacing = 0.08;
+    let n_along = ((len * 0.55 / spacing) * keep).round() as u32;
+    let scale = (1.0 / keep * lod.area_mul()).sqrt().min(3.0);
+    let u = perp(tdir);
+    let v = tdir.cross(u);
+    let mut ang = rng.f() * 6.28;
+    for k in 0..n_along {
+        let t = 0.45 + 0.5 * (k as f32 + 0.5) / n_along.max(1) as f32;
+        let p0 = start + (end - start) * t;
+        ang += 2.39996;
+        let radial = u * ang.cos() + v * ang.sin();
+        let ld = (tdir * 0.45 + radial * 0.8 + Vec3::Y * 0.15).normalize_or_zero();
+        let up = ((Vec3::Y - ld * ld.y).normalize_or_zero() * 0.85 + radial * 0.15).normalize_or_zero();
+        let (l, w) = leaf_dims(sp, rng);
+        let kind = if sp.form.leaf.kind == LeafKind::Needle { LeafKind::Needle } else { LeafKind::Simple };
+        if sp.form.leaf.kind == LeafKind::Needle || sp.form.leaf.kind == LeafKind::None {
+            continue;
+        }
+        let segs = if lod == Lod::Full { 4 } else { 2 };
+        m.leaf(kind, p0, ld, up, l * scale.min(1.8), w * scale.min(1.8), 0.15 + 0.25 * rng.f(), 0.12, segs, MAT_LEAF, leaf_var(rng, outer), ao);
+    }
     if level < 1 {
-        let n_side = 1;
+        let n_side = if lod == Lod::Full { 2 } else { 1 };
         for k in 0..n_side {
-            let t = 0.35 + 0.4 * (k as f32 + rng.f()) / n_side as f32;
+            let t = 0.3 + 0.45 * (k as f32 + rng.f()) / n_side as f32;
             let p = start + (end - start) * t;
             let s = (perp(tdir) * (if k % 2 == 0 { 1.0 } else { -1.0 }) + rng.unit() * 0.3).normalize_or_zero();
-            let d = (tdir * 0.6 + s * 0.6 + Vec3::Y * 0.15).normalize_or_zero();
-            twig(m, sp, rng, p, d, len * 0.45, (r0 * 0.6).max(0.0025), lod, outer, ao, level + 1);
+            let d = (tdir * 0.55 + s * 0.65 + Vec3::Y * 0.15).normalize_or_zero();
+            twig(m, sp, rng, p, d, len * 0.6, (r0 * 0.6).max(0.002), lod, outer, ao, level + 1);
         }
     }
 }
