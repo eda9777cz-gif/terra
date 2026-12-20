@@ -379,6 +379,8 @@ impl Terrain {
         let kz = (p.z / BOULDER_CELL).floor() as i32;
         let mut out = p;
         let mut hit = false;
+        // několik iterací: SDF elipsoidu s rovinami není přesná vzdálenost
+        for _ in 0..4 {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let Some(list) = self.boulder_grid.get(&(kx + dx, kz + dz)) else { continue };
@@ -399,6 +401,7 @@ impl Terrain {
                     }
                 }
             }
+        }
         }
         hit.then_some(out)
     }
