@@ -69,7 +69,8 @@ fn seaEta(xz: vec2f, bed: f32) -> f32 {
   let ph = depth * 1.05 + U.sea.x * 0.85 + noise2(xz * 0.045) * 7.0;
   let s = 0.5 + 0.5 * sin(ph);
   let env = exp(-max(depth, 0.0) * 0.45) * exp(-max(-depth, 0.0) * 2.4);
-  return U.sea.z + (0.12 + U.sea.y * 0.7) * env * s * s;
+  // kolem střední hladiny (průměr s² = 0,375): jinak okraj neustále „pumpoval“ vodu a zvedal hladinu na pláži
+  return U.sea.z + (0.12 + U.sea.y * 0.7) * env * (s * s - 0.375);
 }
 
 fn face_depth(a: vec4f, b: vec4f, vel: f32) -> f32 {
@@ -294,8 +295,9 @@ fn finish(@builtin(global_invocation_id) gid: vec3u) {
   let bt = textureLoad(bedT, i, 0);
   var r = h;
   if (bt.x - bt.y > 0.05) {
-    let lvl = select(U.sea.z, h + C.w, h > 0.025);
-    r = max(lvl - bt.y - sandAt(absXZ(i)), 0.0);
+    // v půdorysu balvanu: voda nad jeho vrcholem jako hladina, jinak značka −1 = „hladinu tu urči
+    // mimo simulaci“ (dřív tu vznikala šikmá lesklá plocha přes okraj balvanu)
+    r = select(-1.0, h + C.w - bt.y - sandAt(absXZ(i)), h > 0.025);
   }
   let ti = torIdx(i);
   textureStore(surfOut, ti, vec4f(r, foam, wet, min(sed * 400.0, 1.0)));

@@ -1317,7 +1317,8 @@ fn waterH(xz: vec2f) -> vec4f {
     let ground = -depth + sandH(xz);
     // tenká vrstva (< 2,5 cm) se kreslí jako film na písku (shadeTerrain), ne jako hladina
     let simH = select(ground - 0.05, ground + sm.x + w.x * 0.15, sm.x > 0.025);
-    let inBand = sw * (1.0 - smoothstep(0.75, 0.95, depth));
+    // balvan (značka < 0): ponech hladinu volného moře
+    let inBand = sw * (1.0 - smoothstep(0.75, 0.95, depth)) * smoothstep(-0.5, -0.05, sm.x);
     hgt = mix(hgt, simH, inBand);
   }
   return vec4f(hgt, w.y, w.z, crest);
@@ -2114,7 +2115,7 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
 }
 
 fn simSurfH(xz: vec2f) -> f32 {
-  return th(xz) + sandH(xz) + surfAt(xz).x;
+  return th(xz) + sandH(xz) + max(surfAt(xz).x, 0.0);
 }
 // Podíl slunce, který k místu na hladině propustí voda sama (podle Swash water_shade, MIT): čelo vlny
 // vrhá stín na vodu před sebou – při slunci 10° nad obzorem 5,6× delší, než je čelo vysoké.
