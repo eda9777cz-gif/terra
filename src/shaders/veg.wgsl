@@ -261,6 +261,44 @@ fn bkNoise1(col: f32, y: f32, k: f32) -> f32 {
   return mix(bkHash(col + k * 31.0, i), bkHash(col + k * 31.0, i + 1.0), u);
 }
 
+// Buňkový šum pro kůru: p.x po obvodu (perioda nk buněk), p.y podél osy; buňka má v metrech rozměr
+// pw × cl. Vrací (vzdálenost od hranice buněk v metrech, identita buňky). Hranice je osa úsečky mezi
+// dvěma nejbližšími body v prostoru buněk; vzdálenost se počítá v metrech (normála přes inverzní
+// transpozici měřítka), takže trhliny mají stejnou šířku podélně i napříč.
+fn bkVoronoi(p: vec2f, nk: f32, lvl: f32, pw: f32, cl: f32) -> vec2f {
+  let i = floor(p);
+  let f = p - i;
+  var d1 = 1e9;
+  var d2 = 1e9;
+  var a = vec2f(0.0);
+  var b = vec2f(0.0);
+  var id = 0.0;
+  for (var yy = -1; yy <= 1; yy++) {
+    for (var xx = -1; xx <= 1; xx++) {
+      let o = vec2f(f32(xx), f32(yy));
+      let cx = (i.x + o.x) - nk * floor((i.x + o.x) / nk);
+      let cy = i.y + o.y;
+      let h = vec2f(bkHash(cx + lvl * 17.0, cy), bkHash(cx + 41.0 + lvl * 5.0, cy + 13.0));
+      let fp = o + 0.1 + 0.8 * h;
+      let r = fp - f;
+      let d = dot(r, r);
+      if (d < d1) {
+        d2 = d1;
+        b = a;
+        d1 = d;
+        a = fp;
+        id = h.x + h.y * 0.37;
+      } else if (d < d2) {
+        d2 = d;
+        b = fp;
+      }
+    }
+  }
+  let m = (a + b) * 0.5 - f;
+  let nrm = (b - a) / vec2f(pw, cl);
+  return vec2f(abs(dot(m * vec2f(pw, cl), nrm)) / max(length(nrm), 1e-6), id);
+}
+
 // vrací (jas desky, hloubka brázdy 0..1, otevření trhlin – stáří kůry 0..1)
 fn barkGrowth(bk: vec3f, pat: f32, sc: f32) -> vec3f {
   let R = max(bk.z, 0.002);
@@ -280,48 +318,46 @@ fn barkGrowth(bk: vec3f, pat: f32, sc: f32) -> vec3f {
   var bright = 1.0;
   var openAll = 0.0;
   let smoothBark = pat > 1.5 && pat < 2.5;
-  if (!smoothBark) {
-    for (var k = 0; k < 6; k++) {
+  if (!smoothBark && C > w0 * 1.5) {
+    // Síť trhlin: protažený buňkový šum (Voronoi) v souřadnicích (obvod, délka) periodický po obvodu.
+    // Hranice buněk = trhliny, které se větví a spojují (anastomóza) jako u skutečné rozpraskané kůry;
+    // počet desek po obvodu roste s obvodem (kůra praská tloustnutím), šířka trhlin s otevřením.
+    // Druhá úroveň: mělčí mladší trhliny uvnitř desek.
+    let open = clamp(1.0 - 2.5 * w0 / C, 0.0, 0.92);
+    for (var k = 0; k < 2; k++) {
       let kf = f32(k);
-      let act = clamp(lv - kf + 1.0, 0.0, 1.0);
-      if (act <= 0.0) { break; }
-      let nk = n0 * exp2(kf);
-      let ck = nk * w0;
-      let open = clamp(1.0 - ck / C, 0.0, 0.92);
-      let y = sv / (w0 * elong) * exp2(kf * 0.5);
-      // drobné zvlnění trhlin a omezení bloudění na ~1,2 šířky desky (ne přes celý obvod)
-      let x = th * nk + (bkNoise1(7.0 + floor(th * nk), sv / (w0 * 0.9), kf + 9.0) - 0.5) * 0.25 * w0 / (C / nk);
-      let wnd = min(wander, 1.2 * w0 / (C / nk));
-      let i = floor(x);
-      // hranice desek i a i+1 bloudí podél kmene (trhliny se větví a spojují)
-      let ci0 = i - nk * floor(i / nk);
-      let ci1 = (i + 1.0) - nk * floor((i + 1.0) / nk);
-      let ci2 = (i - 1.0) - nk * floor((i - 1.0) / nk);
-      let b0 = i + (bkNoise1(ci0, y, kf) - 0.5) * wnd;
-      let b1 = i + 1.0 + (bkNoise1(ci1, y, kf) - 0.5) * wnd;
-      let b2 = i - 1.0 + (bkNoise1(ci2, y, kf) - 0.5) * wnd;
-      let d = min(min(abs(x - b0), abs(x - b1)), abs(x - b2)) * C / nk;
-      // šířka trhliny: vlasová + otevření tloustnutím (podíl obvodu připadající na trhlinu)
-      // starší trhliny širší (rozestupují se s dalším tloušťnutím), nejvýš ~1/3 šířky desky
-      let hw = 0.0008 + min(0.2 * w0 * open * (1.0 + 0.35 * max(lv - kf, 0.0)), 0.32 * w0);
-      var g = 1.0 - smoothstep(hw * 0.5, hw * 1.3 + 0.0006, d);
-      // příčné trhliny desek a šupin (jen v deskách mezi podélnými trhlinami)
-      if (cross > 0.0 && k <= 1) {
-        let plate = select(ci0, ci1, x > b1);
-        let yc = sv / (w0 * elong / cross) + bkHash(plate, kf + 3.0) * 7.0;
-        let dy = abs(fract(yc) - 0.5) * (w0 * elong / cross);
+      let nk = max(round(C / (w0 * (1.0 - 0.45 * kf))), 2.0);
+      let pw = C / nk;                         // šířka desky (m)
+      let cl = w0 * elong * (1.0 + 0.8 * kf); // délka desky (m); mladší trhliny ještě protáhlejší
+      // zvlnění trhlin: plynulý šum periodický po obvodu (na válci), ne klikaté čárky
+      let ang = th * 6.2832;
+      let rw = R / max(pw * 1.6, 1e-3);
+      let wq = vec3f(cos(ang) * rw, sin(ang) * rw, sv / (cl * 0.9) + kf * 17.0);
+      let warp = (noise3(wq) - 0.5) * wander * 0.9;
+      let q = vec2f(th * nk + warp, sv / cl + (noise3(wq * 1.7 + 5.0) - 0.5) * 0.4);
+      let vo = bkVoronoi(q, nk, kf, pw, cl);
+      let edge = vo.x;                          // vzdálenost od osy trhliny (m)
+      let hw = (0.0006 + min(0.2 * w0 * open, 0.3 * pw)) * (1.0 - 0.5 * kf);
+      // jádro trhliny (V profil) a zaoblené hrany desek
+      let core = 1.0 - smoothstep(hw * 0.25, hw * 1.15 + 0.0004, edge);
+      let shoulder = 1.0 - smoothstep(0.0, hw * 2.5 + 0.2 * pw, edge);
+      var g = max(core, select(0.15, 0.0, k == 1) * shoulder);
+      // příčné trhliny desek a šupin
+      if (cross > 0.0 && k == 0) {
+        let yc = sv / (cl / cross) + vo.y * 7.0;
+        let dy = abs(fract(yc) - 0.5) * (cl / cross);
         let hc = hw * 0.8;
-        g = max(g, (1.0 - smoothstep(hc * 0.5, hc * 1.3 + 0.0006, dy)) * smoothstep(0.1, 0.4, open));
+        g = max(g, (1.0 - smoothstep(hc * 0.4, hc * 1.3 + 0.0005, dy)) * smoothstep(0.1, 0.4, open));
       }
-      let depth = (0.3 + 0.7 * open) * act;
+      let depth = (0.3 + 0.7 * open) * select(1.0, 0.3, k == 1);
       groove = max(groove, g * depth);
-      openAll = max(openAll, open * act);
-      // odstín desky podle její identity (stáří, odlupování)
       if (k == 0) {
-        let plate = select(ci0, ci1, x > b1);
-        bright = 0.82 + 0.3 * bkHash(plate, floor(y * 0.7));
+        // odstín desky podle její identity (stáří, odlupování svrchní vrstvy)
+        bright = 0.8 + 0.32 * fract(vo.y * 13.7);
+        bright *= 0.9 + 0.2 * noise3(wq * 3.0 + vo.y * 10.0);
       }
     }
+    openAll = open;
     // podélná vlákna na hřbetech desek
     bright *= 0.94 + 0.08 * bkNoise1(floor(th * C / 0.003), sv / 0.05, 7.0);
   } else {
