@@ -287,7 +287,7 @@ fn geometrie_rostlin_rozpocet() {
             total[k] += tris[k];
             assert!(tris[k] > 0, "{} LOD {k} je prazdny", s.id);
             assert!(lods[k].verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "{}: NaN ve vrcholech", s.id);
-            assert_eq!(std::mem::size_of::<shape::Vertex>(), 20);
+            assert_eq!(std::mem::size_of::<shape::Vertex>(), 32);
         }
         assert!(tris[0] >= tris[1] && tris[1] >= tris[2], "{}: LOD neubývá {:?}", s.id, tris);
     }
@@ -307,7 +307,7 @@ fn vypis_palmy() {
 
 #[test]
 fn wgsl_vegetace_je_validni() {
-    let src = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/scene.wgsl"), include_str!("../shaders/veg.wgsl"));
+    let src = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/scene.wgsl"), include_str!("../shaders/leaf.wgsl"), include_str!("../shaders/veg.wgsl"));
     let module = match naga::front::wgsl::parse_str(&src) {
         Ok(m) => m,
         Err(e) => panic!("{}", e.emit_to_string(&src)),
@@ -315,7 +315,175 @@ fn wgsl_vegetace_je_validni() {
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
         .validate(&module)
         .expect("validace veg.wgsl");
-    let sh = include_str!("../shaders/veg_shadow.wgsl");
+    let sh = &format!("{}\n{}", include_str!("../shaders/leaf.wgsl"), include_str!("../shaders/veg_shadow.wgsl"));
     let m2 = naga::front::wgsl::parse_str(sh).expect("veg_shadow.wgsl");
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m2).expect("validace veg_shadow");
+}
+
+/// Náhled kostry ze simulace růstu (bokorys a půdorys) do target/growth/*.png.
+#[test]
+#[ignore]
+fn rust_stromu_nahled() {
+    use super::growth;
+    let f = flora();
+    let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/growth");
+    std::fs::create_dir_all(&d).unwrap();
+    let only = std::env::var("DRUH").ok();
+    for s in &f.species {
+        if !matches!(s.form.kind, FormKind::Tree | FormKind::Shrub | FormKind::Mangrove) {
+            continue;
+        }
+        if let Some(o) = &only {
+            if !s.id.contains(o.as_str()) {
+                continue;
+            }
+        }
+        let h = (s.form.height_m.0 + s.form.height_m.1) * 0.5;
+        let c = (s.form.crown_radius_m.0 + s.form.crown_radius_m.1) * 0.5;
+        let tr = (s.form.trunk_diameter_m.0 + s.form.trunk_diameter_m.1) * 0.25;
+        let p = growth::Params::from_species(s, h, c);
+        let t0 = std::time::Instant::now();
+        let g = growth::grow(&p, 1, tr);
+        println!("{:<28} {:>5} seg, {} let, {:.0} ms", s.id, g.segs.len(), g.years, t0.elapsed().as_secs_f32() * 1000.0);
+        let (w, hh) = (900u32, 500u32);
+        let mut img = image::RgbImage::from_pixel(w, hh, image::Rgb([235, 240, 245]));
+        let sc = (hh as f32 - 20.0) / (h * 1.1).max(c * 1.1);
+        for (view, ox) in [(0, 225.0f32), (1, 675.0)] {
+            for sg in &g.segs {
+                let pr = |q: glam::Vec3| if view == 0 { (ox + q.x * sc, hh as f32 - 10.0 - q.y * sc) } else { (ox + q.x * sc, hh as f32 * 0.5 + q.z * sc) };
+                let (a, b) = (pr(sg.a), pr(sg.b));
+                let rr = (sg.radius * sc).max(0.5);
+                let young = sg.born + 2 >= g.years;
+                let col = if young { image::Rgb([40, 140, 40]) } else { image::Rgb([90, 60, 40]) };
+                let steps = ((b.0 - a.0).abs().max((b.1 - a.1).abs()) as i32).max(1);
+                for k in 0..=steps {
+                    let t = k as f32 / steps as f32;
+                    let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    let ri = rr.ceil() as i32;
+                    for dy in -ri..=ri {
+                        for dx in -ri..=ri {
+                            if (dx * dx + dy * dy) as f32 <= rr * rr + 0.3 {
+                                let (px, py) = (x as i32 + dx, y as i32 + dy);
+                                if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < hh {
+                                    img.put_pixel(px as u32, py as u32, col);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        img.save(d.join(format!("{}.png", s.id))).unwrap();
+    }
+}
+
+/// Softwarový náhled hladkého povrchu kmene a větví (bez listů): target/growth/<druh>_mesh.png.
+/// Proměnné: DRUH, ZOOM (střed x,y,z a poloviční šířka okna v m), YAW (rad).
+#[test]
+#[ignore]
+fn nahled_povrchu_stromu() {
+    use glam::Vec3;
+    let f = flora();
+    let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/growth");
+    std::fs::create_dir_all(&d).unwrap();
+    let druh = std::env::var("DRUH").unwrap_or("terminalia".into());
+    let s = f.species.iter().find(|s| s.id.contains(druh.as_str())).unwrap();
+    let h = (s.form.height_m.0 + s.form.height_m.1) * 0.5;
+    let c = (s.form.crown_radius_m.0 + s.form.crown_radius_m.1) * 0.5;
+    let tr = (s.form.trunk_diameter_m.0 + s.form.trunk_diameter_m.1) * 0.25;
+    let t0 = std::time::Instant::now();
+    let lods = shape::generate_lods(s, &f.forms, 1, h, c, tr);
+    println!("{}: {:.0} ms, troj {:?}, listy {:?}, skutecny pocet listu {}", s.id, t0.elapsed().as_secs_f32() * 1e3,
+        lods.iter().map(|m| m.idx.len() / 3).collect::<Vec<_>>(), lods.iter().map(|m| m.leaves.len()).collect::<Vec<_>>(), lods[0].leaf_count_real);
+    for (k, m) in lods.iter().enumerate() {
+        let ws: Vec<f32> = m.leaves.iter().map(|l| f32::from_bits(l.b[2])).collect();
+        let ls: Vec<f32> = m.leaves.iter().map(|l| l.a[3]).collect();
+        if !ws.is_empty() {
+            println!("LOD{k}: sirka listu {:.4}..{:.4}, delka {:.3}..{:.3}", ws.iter().cloned().fold(f32::MAX, f32::min), ws.iter().cloned().fold(0.0, f32::max), ls.iter().cloned().fold(f32::MAX, f32::min), ls.iter().cloned().fold(0.0, f32::max));
+        }
+    }
+    let lod: usize = std::env::var("LOD").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let m = &lods[lod];
+    let zoom: Vec<f32> = std::env::var("ZOOM").unwrap_or(format!("0,{},0,{}", h * 0.5, h * 0.55)).split(',').map(|v| v.parse().unwrap()).collect();
+    let yaw: f32 = std::env::var("YAW").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let (w, hh) = (900usize, 900usize);
+    let (cx, cy, cz, half) = (zoom[0], zoom[1], zoom[2], zoom[3]);
+    let (sy, cyaw) = yaw.sin_cos();
+    let proj = |p: Vec3| {
+        let x = (p.x - cx) * cyaw - (p.z - cz) * sy;
+        let z = (p.x - cx) * sy + (p.z - cz) * cyaw;
+        ((x / half * 0.5 + 0.5) * w as f32, (0.5 - (p.y - cy) / half * 0.5) * hh as f32, z)
+    };
+    let mut zb = vec![f32::MAX; w * hh];
+    let mut img = image::RgbImage::from_pixel(w as u32, hh as u32, image::Rgb([200, 215, 230]));
+    let light = Vec3::new(0.5, 0.7, -0.5).normalize();
+    let dec = |e: u32| {
+        let x = (e & 0xFFFF) as u16 as i16 as f32 / 32767.0;
+        let y = (e >> 16) as u16 as i16 as f32 / 32767.0;
+        let mut n = Vec3::new(x, y, 1.0 - x.abs() - y.abs());
+        if n.z < 0.0 {
+            let (ox, oy) = (n.x, n.y);
+            n.x = (1.0 - oy.abs()) * ox.signum();
+            n.y = (1.0 - ox.abs()) * oy.signum();
+        }
+        n.normalize()
+    };
+    for tri in m.idx.chunks(3) {
+        let v: Vec<_> = tri.iter().map(|&i| &m.verts[i as usize]).collect();
+        let p: Vec<(f32, f32, f32)> = v.iter().map(|v| proj(Vec3::from(v.pos))).collect();
+        let n: Vec<Vec3> = v.iter().map(|v| dec(v.nrm)).collect();
+        if std::env::var("REZ").is_ok() && p.iter().all(|q| q.2 < 0.0) {
+            continue;
+        }
+        let minx = p.iter().map(|q| q.0).fold(f32::MAX, f32::min).max(0.0) as i32;
+        let maxx = p.iter().map(|q| q.0).fold(f32::MIN, f32::max).min(w as f32 - 1.0) as i32;
+        let miny = p.iter().map(|q| q.1).fold(f32::MAX, f32::min).max(0.0) as i32;
+        let maxy = p.iter().map(|q| q.1).fold(f32::MIN, f32::max).min(hh as f32 - 1.0) as i32;
+        let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[2].0 - p[0].0) * (p[1].1 - p[0].1);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        for y in miny..=maxy {
+            for x in minx..=maxx {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let w0 = ((p[1].0 - px) * (p[2].1 - py) - (p[2].0 - px) * (p[1].1 - py)) / area;
+                let w1 = ((p[2].0 - px) * (p[0].1 - py) - (p[0].0 - px) * (p[2].1 - py)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                    continue;
+                }
+                let z = w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2;
+                let k = y as usize * w + x as usize;
+                if z < zb[k] {
+                    zb[k] = z;
+                    let nn = (n[0] * w0 + n[1] * w1 + n[2] * w2).normalize();
+                    let l = 0.25 + 0.75 * nn.dot(light).max(0.0);
+                    let cu = (v[0].bk[0] * w0 + v[1].bk[0] * w1 + v[2].bk[0] * w2) * 8.0;
+                    let stripe = if (cu.fract() - 0.5).abs() < 0.04 { 0.8 } else { 1.0 };
+                    let col = (l * stripe * 230.0) as u8;
+                    let collar = (v[0].packed >> 24) as f32 / 255.0 * w0 + (v[1].packed >> 24) as f32 / 255.0 * w1 + (v[2].packed >> 24) as f32 / 255.0 * w2;
+                    let back = nn.dot(Vec3::new(sy, 0.0, -cyaw)) > 0.0;
+                    let g = if back { 0.4 } else { 1.0 };
+                    img.put_pixel(x as u32, y as u32, image::Rgb([(col as f32 * g) as u8, (col as f32 * (0.85 - 0.4 * collar) * g) as u8, (col as f32 * 0.7 * g) as u8]));
+                }
+            }
+        }
+    }
+    img.save(d.join(format!("{}_mesh.png", s.id))).unwrap();
+}
+
+#[test]
+#[ignore]
+fn vypis_stromu_druhu() {
+    let f = flora();
+    let druh = std::env::var("DRUH").unwrap_or("terminalia".into());
+    let mut n = 0;
+    for p in &veg().instances {
+        let s = &f.species[p.species as usize];
+        let near = std::env::var("BLIZKO").ok().map(|v| { let c: Vec<f32> = v.split(',').map(|x| x.parse().unwrap()).collect(); ((p.pos[0]-c[0]).powi(2)+(p.pos[2]-c[1]).powi(2)).sqrt() < 15.0 }).unwrap_or(true);
+        if s.id.contains(druh.as_str()) && n < 12 && near {
+            println!("{} pos {:?} h {:.1} crown {:.1}", s.id, p.pos, p.height, p.crown_radius);
+            n += 1;
+        }
+    }
 }

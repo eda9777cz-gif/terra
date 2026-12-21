@@ -104,6 +104,16 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   foamBake.wgsl – pečená krajka s otvory unášená proudem), materiál vody (render/materials/water.wgsl:
   stín čela vlny water_shade, modulace vlnek), materiál písku (materials/sand.wgsl: zakrytí oblohy
   reliéfem bed_enclosure), spray (render/spray), podvodní pohled (render/underwater), sky LUT.
+- **21. 12. 00:00–01:30 – HOTOVO (první verze):** simulace růstu (`src/eco/growth.rs`: stínová mřížka,
+  Borchert–Honda, tropismy, rytmická patra, sympodie, opad větví, pipe model e = 2,5 + omezení stářím),
+  hladký povrch os s límci (`src/eco/treemesh.rs`: Catmull-Rom + paralelní přenos, projekce na smooth-min
+  izoplochu s mateřskou osou, okraj límce půlením < 0,1 mm, kořenový náběh a opěrné kořeny), kůra podél os
+  (`barkGrowth`: generace trhlin podle obvodu, lenticely, desky/šupiny), listy na GPU (`LeafRec` 32 B,
+  `shaders/leaf.wgsl`, tvary Elliptic/Obovate/Ovate/Cordate/Orbicular/Lanceolate/Spatulate/Lobed, fylotaxe,
+  počet z LAI; nová pole `leaf.shape/arrangement/lai` v RON). Rešerše: `docs/stromy_rust.md`.
+  Další kroky: změřit výkon na RTX 3060 (listy LOD0 až 16 k × 60 vrcholů), kůra – reliéf zblízka
+  (parallax/displacement), jemnější letorosty (větvičky pod úrovní metameru), vítr podle tuhosti os,
+  přesličník (řidší větévky vypadají zblízka jako pásky), vzhled LOD1 (řídké koruny v 30–90 m).
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.

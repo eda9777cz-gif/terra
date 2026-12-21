@@ -519,7 +519,7 @@ impl Renderer {
             ],
         });
         // vegetace jako geometrie: shader = common + scene (stíny, obloha, šum) + veg
-        let veg_src = format!("{}\n{}\n{}", include_str!("shaders/common.wgsl"), include_str!("shaders/scene.wgsl"), include_str!("shaders/veg.wgsl"));
+        let veg_src = format!("{}\n{}\n{}\n{}", include_str!("shaders/common.wgsl"), include_str!("shaders/scene.wgsl"), include_str!("shaders/leaf.wgsl"), include_str!("shaders/veg.wgsl"));
         let veg = crate::veg::VegRenderer::new(
             &device,
             &queue,

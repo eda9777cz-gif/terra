@@ -185,6 +185,51 @@ pub struct Leaf {
     /// počet listů v koruně (palmy, pandány); 0 = neurčeno (stromy)
     #[serde(default)]
     pub count: u32,
+    /// tvar čepele (obrys) – pro jednoduché listy stromů a keřů
+    #[serde(default)]
+    pub shape: LeafShape,
+    /// postavení listů na stonku (fylotaxe)
+    #[serde(default)]
+    pub arrangement: LeafArrangement,
+    /// index listové plochy koruny (m² listů na m² průmětu koruny); 0 = výchozí podle formy
+    #[serde(default)]
+    pub lai: f32,
+}
+
+/// Obrys čepele jednoduchého listu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+pub enum LeafShape {
+    /// eliptický (nejširší uprostřed)
+    #[default]
+    Elliptic,
+    /// obvejčitý (nejširší za polovinou, klínovitá báze) – Terminalia, Barringtonia
+    Obovate,
+    /// vejčitý (nejširší pod polovinou)
+    Ovate,
+    /// srdčitý (báze se dvěma laloky, zašpičatělá špička) – Thespesia, Hibiscus tiliaceus
+    Cordate,
+    /// okrouhlý – Coccoloba, Hernandia
+    Orbicular,
+    /// kopinatý (úzký, špičatý)
+    Lanceolate,
+    /// lopatkovitý (dlouhá zúžená báze, zaoblená špička) – Scaevola, Suriana
+    Spatulate,
+    /// hluboce zpeřeně laločnatý – Artocarpus altilis
+    Lobed,
+}
+
+/// Postavení listů na stonku.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+pub enum LeafArrangement {
+    /// střídavé ve šroubovici (divergence z `branching.phyllotaxis_deg`)
+    #[default]
+    Alternate,
+    /// vstřícné, křižmostojné (páry pootočené o 90°)
+    Opposite,
+    /// přeslenité (3–4 v uzlu)
+    Whorled,
+    /// nahloučené do růžic na koncích letorostů (zkrácená internodia) – Terminalia, Scaevola
+    Clustered,
 }
 
 #[derive(Debug, Clone, Deserialize)]

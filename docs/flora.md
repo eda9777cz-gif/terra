@@ -364,6 +364,11 @@ Deterministické pro stejný terén, data a seed. Na ostrově se seedem 7: ~1 80
 
 ## Vykreslení vegetace
 
+**Aktualizace 21. 12. 2026:** kostru stromů, keřů a mangrovů nově vytváří simulace růstu (soutěž pupenů
+o světlo, Borchert–Honda, opad větví – `src/eco/growth.rs`), povrch je jeden hladký celek s límci větví
+(`src/eco/treemesh.rs`), kůra se počítá podél os (`barkGrowth` ve `veg.wgsl`) a listy kreslí GPU z popisu
+(`src/shaders/leaf.wgsl`). Podrobnosti a zdroje: `docs/stromy_rust.md`. Text níže popisuje předchozí stav.
+
 **Stav (prosinec 2026):** stromy, keře, pandány a mangrovy se kreslí jako skutečná geometrie
 vygenerovaná z růstu (`src/eco/shape.rs`, renderer `src/veg.rs`, shader `src/shaders/veg.wgsl`):
 

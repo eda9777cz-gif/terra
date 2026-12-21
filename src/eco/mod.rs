@@ -7,9 +7,11 @@
 // anatomie zatím používá jen test a náhledy; fyzika řezů (kácení) ji napojí v F1
 #[allow(dead_code)]
 pub mod anatomy;
+pub mod growth;
 pub mod placement;
 pub mod shape;
 pub mod species;
+pub mod treemesh;
 
 use species::*;
 use std::collections::{HashMap, HashSet};

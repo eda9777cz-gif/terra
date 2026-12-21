@@ -60,7 +60,14 @@ struct Part {
     index_start: u32,
     index_count: u32,
     base_vertex: i32,
+    /// listy kreslené z popisu (vertex pulling): první list a počet
+    leaf_start: u32,
+    leaf_count: u32,
 }
+
+/// úseků listu podle LOD (řapík + čepel) a pro stínovou mapu
+const LEAF_SEGS: [u32; 3] = [5, 3, 3];
+const LEAF_SEGS_SHADOW: u32 = 3;
 
 struct Inst {
     center: Vec3,
@@ -104,6 +111,11 @@ pub struct VegRenderer {
     /// zobrazovat stébla trávy kolem kamery
     pub grass: bool,
     shadow_pipe: wgpu::RenderPipeline,
+    leaf_pipes: [wgpu::RenderPipeline; 3],
+    shadow_leaf_pipe: wgpu::RenderPipeline,
+    /// listů v bufferu (pro statistiky)
+    #[allow(dead_code)]
+    leaf_total: usize,
     g2: wgpu::BindGroup,
     shadow_bg: [wgpu::BindGroup; 2],
     last_sun: Vec3,
@@ -134,6 +146,7 @@ impl VegRenderer {
         // ------------------------------------------------ prototypy
         let mut verts: Vec<Vertex> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
+        let mut leaf_data: Vec<shape::LeafRec> = Vec::new();
         let mut parts: Vec<[Part; 3]> = Vec::new();
         let empty_v: Vec<crate::eco::placement::PlantInstance> = Vec::new();
         let (instances, species): (&[crate::eco::placement::PlantInstance], &[crate::eco::species::Species]) = match veg_flora {
@@ -157,10 +170,20 @@ impl VegRenderer {
             let tr = (s.form.trunk_diameter_m.0 + s.form.trunk_diameter_m.1) * 0.25;
             for v in 0..VARIANTS {
                 let lods: [PlantMesh; 3] = shape::generate_lods(s, forms.unwrap(), (si as u64) << 8 | v as u64, h, c, tr);
+                if v == 0 {
+                    log::info!("  {:<28} {:>7} {:>6} {:>5} troj., listy {:>6} {:>5} {:>4} (skutecny pocet ~{})", s.id, lods[0].idx.len() / 3, lods[1].idx.len() / 3, lods[2].idx.len() / 3, lods[0].leaves.len(), lods[1].leaves.len(), lods[2].leaves.len(), lods[0].leaf_count_real);
+                }
                 let ps = lods.map(|m| {
-                    let part = Part { index_start: idx.len() as u32, index_count: m.idx.len() as u32, base_vertex: verts.len() as i32 };
+                    let part = Part {
+                        index_start: idx.len() as u32,
+                        index_count: m.idx.len() as u32,
+                        base_vertex: verts.len() as i32,
+                        leaf_start: leaf_data.len() as u32,
+                        leaf_count: m.leaves.len() as u32,
+                    };
                     verts.extend_from_slice(&m.verts);
                     idx.extend_from_slice(&m.idx);
+                    leaf_data.extend_from_slice(&m.leaves);
                     part
                 });
                 parts.push(ps);
@@ -170,23 +193,23 @@ impl VegRenderer {
         // trs trávy (sdílený prototyp pro všechna stébla kolem kamery)
         // blízký trs: 13 stébel, 3 segmenty; vzdálený: 6 širších stébel, 2 segmenty (stejná plocha listů)
         let tuft = shape::grass_tuft(18, 77, 0.011, 3);
-        let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32 };
+        let grass_part = Part { index_start: idx.len() as u32, index_count: tuft.idx.len() as u32, base_vertex: verts.len() as i32, leaf_start: 0, leaf_count: 0 };
         verts.extend_from_slice(&tuft.verts);
         idx.extend_from_slice(&tuft.idx);
         let tuft_far = shape::grass_tuft(7, 78, 0.026, 2);
-        let grass_far_part = Part { index_start: idx.len() as u32, index_count: tuft_far.idx.len() as u32, base_vertex: verts.len() as i32 };
+        let grass_far_part = Part { index_start: idx.len() as u32, index_count: tuft_far.idx.len() as u32, base_vertex: verts.len() as i32, leaf_start: 0, leaf_count: 0 };
         verts.extend_from_slice(&tuft_far.verts);
         idx.extend_from_slice(&tuft_far.idx);
         let fern = shape::fern_clump(33);
-        let fern_part = Part { index_start: idx.len() as u32, index_count: fern.idx.len() as u32, base_vertex: verts.len() as i32 };
+        let fern_part = Part { index_start: idx.len() as u32, index_count: fern.idx.len() as u32, base_vertex: verts.len() as i32, leaf_start: 0, leaf_count: 0 };
         verts.extend_from_slice(&fern.verts);
         idx.extend_from_slice(&fern.idx);
         let herb = shape::herb_rosette(44);
-        let herb_part = Part { index_start: idx.len() as u32, index_count: herb.idx.len() as u32, base_vertex: verts.len() as i32 };
+        let herb_part = Part { index_start: idx.len() as u32, index_count: herb.idx.len() as u32, base_vertex: verts.len() as i32, leaf_start: 0, leaf_count: 0 };
         verts.extend_from_slice(&herb.verts);
         idx.extend_from_slice(&herb.idx);
         let patch = shape::creeper_patch(91);
-        let creeper_part = Part { index_start: idx.len() as u32, index_count: patch.idx.len() as u32, base_vertex: verts.len() as i32 };
+        let creeper_part = Part { index_start: idx.len() as u32, index_count: patch.idx.len() as u32, base_vertex: verts.len() as i32, leaf_start: 0, leaf_count: 0 };
         verts.extend_from_slice(&patch.verts);
         idx.extend_from_slice(&patch.idx);
         // ------------------------------------------------ instance
@@ -247,11 +270,15 @@ impl VegRenderer {
         idata.push([0.11, 0.12, 0.14, 0.1]); // tmavé šortky / tílko
         idata.push([0.0, 0.0, 1.0, 2.0]);
         idata.push([0.0, 0.05, 0.0, 0.0]);
+        if leaf_data.is_empty() {
+            leaf_data.push(shape::LeafRec::default());
+        }
         log::info!(
-            "vegetace (geometrie): {} prototypu, {} vrcholu, {} trojuhelniku, {} instanci, {:.2} s",
+            "vegetace (geometrie): {} prototypu, {} vrcholu, {} trojuhelniku, {} listu (GPU), {} instanci, {:.2} s",
             parts.len(),
             verts.len(),
             idx.len() / 3,
+            leaf_data.len(),
             insts.len(),
             t0.elapsed().as_secs_f32()
         );
@@ -263,6 +290,8 @@ impl VegRenderer {
         let vbuf = mk("veg vrcholy", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let ibuf = mk("veg indexy", bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX);
         let inst_buf = mk("veg instance", bytemuck::cast_slice(&idata), wgpu::BufferUsages::STORAGE);
+        let leaf_buf = mk("veg listy", bytemuck::cast_slice(&leaf_data), wgpu::BufferUsages::STORAGE);
+        let leaf_total = leaf_data.len();
         let base_m: Vec<[[f32; 4]; 3]> = (0..insts.len()).map(|k| [idata[k * 7], idata[k * 7 + 1], idata[k * 7 + 2]]).collect();
         let base_center: Vec<Vec3> = insts.iter().map(|i| i.center).collect();
         let vis_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -306,7 +335,7 @@ impl VegRenderer {
         let vlayout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Uint32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Uint32, 3 => Float32x3],
         };
         let storage = |b: u32, vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
             binding: b,
@@ -322,7 +351,7 @@ impl VegRenderer {
         };
         let l2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg g2"),
-            entries: &[storage(0, wgpu::ShaderStages::VERTEX), storage(1, wgpu::ShaderStages::VERTEX), uniform(2, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT)],
+            entries: &[storage(0, wgpu::ShaderStages::VERTEX), storage(1, wgpu::ShaderStages::VERTEX), uniform(2, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT), storage(3, wgpu::ShaderStages::VERTEX)],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("veg"), source: wgpu::ShaderSource::Wgsl(module_src.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -423,10 +452,10 @@ impl VegRenderer {
             cache: None,
         });
         // stínový průchod: samostatný malý shader (jen poloha)
-        let smod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("veg stin"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/veg_shadow.wgsl").into()) });
+        let smod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("veg stin"), source: wgpu::ShaderSource::Wgsl(format!("{}\n{}", include_str!("shaders/leaf.wgsl"), include_str!("shaders/veg_shadow.wgsl")).into()) });
         let ls = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veg stin"),
-            entries: &[storage(0, wgpu::ShaderStages::VERTEX), storage(1, wgpu::ShaderStages::VERTEX), uniform(2, wgpu::ShaderStages::VERTEX)],
+            entries: &[storage(0, wgpu::ShaderStages::VERTEX), storage(1, wgpu::ShaderStages::VERTEX), uniform(2, wgpu::ShaderStages::VERTEX), storage(3, wgpu::ShaderStages::VERTEX)],
         });
         let slayout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("veg stin"), bind_group_layouts: &[Some(&ls)], immediate_size: 0 });
         let shadow_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -446,7 +475,55 @@ impl VegRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let body_vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("telo vrcholy"), size: 60_000 * 20, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let leaf_pipes = LEAF_SEGS.map(|segs| {
+            let consts = [("LEAF_SEGS", segs as f64)];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("listy"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_leaf"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions { constants: &consts, ..Default::default() },
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_veg"),
+                    targets: &[Some(wgpu::ColorTargetState { format: VEG_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: wgpu::PipelineCompilationOptions { constants: &consts, ..Default::default() },
+                }),
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let sconsts = [("LEAF_SEGS", LEAF_SEGS_SHADOW as f64)];
+        let shadow_leaf_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("listy stin"),
+            layout: Some(&slayout),
+            vertex: wgpu::VertexState { module: &smod, entry_point: Some("vs_shadow_leaf"), buffers: &[], compilation_options: wgpu::PipelineCompilationOptions { constants: &sconsts, ..Default::default() } },
+            fragment: None,
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let body_vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("telo vrcholy"), size: 60_000 * std::mem::size_of::<Vertex>() as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let body_ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("telo indexy"), size: 180_000 * 4, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let g2 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("veg g2"),
@@ -455,6 +532,7 @@ impl VegRenderer {
                 wgpu::BindGroupEntry { binding: 0, resource: inst_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: vis_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: veg_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: leaf_buf.as_entire_binding() },
             ],
         });
         let shadow_bg = [0usize, 1].map(|k| {
@@ -465,6 +543,7 @@ impl VegRenderer {
                     wgpu::BindGroupEntry { binding: 0, resource: inst_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: vis_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: pass_u[k].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: leaf_buf.as_entire_binding() },
                 ],
             })
         });
@@ -503,6 +582,9 @@ impl VegRenderer {
             herb_part,
             grass: true,
             shadow_pipe,
+            leaf_pipes,
+            shadow_leaf_pipe,
+            leaf_total,
             g2,
             shadow_bg,
             last_sun: Vec3::ZERO,
@@ -701,6 +783,14 @@ impl VegRenderer {
                 let part = &self.parts[*p][lod];
                 rp.draw_indexed(part.index_start..part.index_start + part.index_count, part.base_vertex, *start..*start + *count);
             }
+            rp.set_pipeline(&self.shadow_leaf_pipe);
+            let per = 12 * LEAF_SEGS_SHADOW;
+            for (p, start, count) in &sranges[k] {
+                let part = &self.parts[*p][lod];
+                if part.leaf_count > 0 {
+                    rp.draw(part.leaf_start * per..(part.leaf_start + part.leaf_count) * per, *start..*start + *count);
+                }
+            }
             if k == 1 && body_idx > 0 {
                 rp.set_vertex_buffer(0, self.body_vbuf.slice(..));
                 rp.set_index_buffer(self.body_ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -740,6 +830,19 @@ impl VegRenderer {
                 rp.draw_indexed(part.index_start..part.index_start + part.index_count, part.base_vertex, *start..*start + *count);
                 tris += part.index_count as u64 / 3 * *count as u64;
                 n += *count as usize;
+            }
+            // listy z popisu, po úrovních detailu (jedna pipeline na počet úseků listu)
+            for lod in 0..3 {
+                rp.set_pipeline(&self.leaf_pipes[lod]);
+                let per = 12 * LEAF_SEGS[lod];
+                for (p, l, start, count) in &ranges {
+                    let part = &self.parts[*p][*l];
+                    if *l != lod || part.leaf_count == 0 {
+                        continue;
+                    }
+                    rp.draw(part.leaf_start * per..(part.leaf_start + part.leaf_count) * per, *start..*start + *count);
+                    tris += (part.leaf_count * per / 3) as u64 * *count as u64;
+                }
             }
         }
         // tělo hráče

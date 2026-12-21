@@ -149,8 +149,11 @@ tools/         gen_flora.py – autorský generátor dat flóry (zdroj pravdy js
 - Pomalá (pigmentová) fáze adaptace do tmy je zkrácená na sekundy.
 - Glare je jednoduchý kruhový kernel, ne FFT model Ritschel 2009.
 - Fyzika hráče nebere v úvahu vlny (hladina = 0 m) ani balvany jako samostatná tělesa.
-- Stromy, keře, pandány a mangrovy se kreslí jako geometrie z růstu (jednotlivé větve a listy); zatím
-  bez větru. Trávy se kreslí jako jednotlivá stébla v trsech kolem kamery (do ~100 m), plazivky zatím jen barvou půdy.
+- Stromy, keře a mangrovy vyrůstají ze simulace soutěže pupenů o světlo (Palubicki 2009, `src/eco/growth.rs`),
+  kmen a větve jsou jeden hladký povrch s límci větví (`src/eco/treemesh.rs`), kůra s trhlinami podle
+  tloustnutí a listy podle druhu a skutečné listové plochy kreslí GPU (`docs/stromy_rust.md`).
+  Náhledy kostry a povrchu bez GPU: `cargo test --release rust_stromu_nahled -- --ignored`,
+  `DRUH=terminalia cargo test --release nahled_povrchu -- --ignored` (obrázky v `target/growth/`). Trávy se kreslí jako jednotlivá stébla v trsech kolem kamery (do ~100 m), plazivky zatím jen barvou půdy.
 - Vlhkost a živiny pro rozmístění rostlin jsou dočasná pole odvozená z terénu (do půdního modelu).
 - Palmy zatím nerostou a nejde je kácet (ve vodě se odrážejí, kameny zatím ne); bez zvuku a kácení – F1. Kameny se zatím nesrážejí mezi sebou ani s palmami.
 - Výkon na RTX 3060 zatím nebyl změřen (vyvíjeno a ověřeno jen na softwarovém rendereru).

@@ -113,8 +113,11 @@
         leaf: (
             kind: Succulent,
             length_m: (0.01, 0.025),
-            width_m: (0.04, 0.1),
+            width_m: (0.004, 0.01),
             count: 0,
+            shape: Lanceolate,
+            arrangement: Opposite,
+            lai: 3.0,
         ),
         lean_max: 0.15,
         wind_response: 0.8,

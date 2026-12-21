@@ -113,8 +113,11 @@
         leaf: (
             kind: Succulent,
             length_m: (0.015, 0.035),
-            width_m: (0.04, 0.1),
+            width_m: (0.003, 0.006),
             count: 0,
+            shape: Spatulate,
+            arrangement: Clustered,
+            lai: 2.5,
         ),
         lean_max: 0.15,
         wind_response: 0.4,
