@@ -582,7 +582,7 @@ fn leaves(m: &mut PlantMesh, sp: &Species, g: &Grown, lod: Lod, rng: &mut Rng) {
     };
     let real = lai * std::f32::consts::PI * crown_r * crown_r / area.max(1e-6);
     // GPU strop pro prototyp: zbytek plochy se dorovná zvětšením listů (stejná listová plocha)
-    let cap = if shape == 8 { 20_000.0 } else { 16_000.0 };
+    let cap = if shape == 8 { 30_000.0 } else { 16_000.0 };
     let n_full = real.min(cap).max(40.0);
     let boost_full = (real / n_full).sqrt();
     let keep = match lod {
@@ -672,9 +672,10 @@ fn leaves(m: &mut PlantMesh, sp: &Species, g: &Grown, lod: Lod, rng: &mut Rng) {
             }
             let (l, w) = (rng.range(lf.length_m).max(0.01), if shape == 8 { w_eff } else { rng.range(lf.width_m).max(0.003) });
             // výběr pro nižší LOD je deterministický (stejné listy se jen zvětší)
-            // větévky přesličníku jsou tenké (~1 mm): zblízka nejvýš 2,5 mm (řídká, průsvitná koruna),
+            // větévky přesličníku jsou tenké (~1 mm); kreslí se jich jen ~3 % (strop GPU), proto zblízka 5 mm
+            // (průsvitná šedozelená „mlha“ koruny),
             // do dálky širší pásky se stejnou plochou
-            let w_draw = if shape == 8 { match lod { Lod::Full => 0.0025, Lod::Mid => 0.012, Lod::Far => 0.03 } } else { w * scale };
+            let w_draw = if shape == 8 { match lod { Lod::Full => 0.005, Lod::Mid => 0.014, Lod::Far => 0.03 } } else { w * scale };
             let l_draw = if shape == 8 { l * scale.min(1.6) } else { l * scale };
             let var = (0.25 + 0.5 * outer + 0.25 * rng.f()).clamp(0.0, 1.0);
             if lf.kind == LeafKind::Compound {

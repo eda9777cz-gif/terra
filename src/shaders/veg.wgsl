@@ -11,6 +11,8 @@ struct VegU {
 @group(2) @binding(3) var<storage, read> leaves: array<vec4f>;
 // počet úseků listu (řapík + čepel) – podle úrovně detailu nastaví pipeline
 override LEAF_SEGS: u32 = 6u;
+// ladění: listy obarvené podle tvaru (TERRA_LEAF_DEBUG=1): jehlice fialově, lopatkovité žlutě
+override LEAF_DEBUG: bool = false;
 
 struct VIn {
   @location(0) pos: vec3f,
@@ -68,7 +70,13 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let per = 12u * LEAF_SEGS;
   let lf = leafVertex(vi / per, vi % per, LEAF_SEGS);
   let q4 = vec2u(clamp(lf.va, vec2f(0.0), vec2f(1.0)) * 15.0 + 0.5);
-  let packed = 1u | (((q4.x << 4u) | q4.y) << 8u) | (u32(lf.across * 255.0 + 0.5) << 16u) | (u32(lf.t * 255.0 + 0.5) << 24u);
+  // tenké větévky přesličníku se netřepetají jako čepele (jinak by je TAA rozmazalo do pásků)
+  let tq = select(u32(lf.t * 255.0 + 0.5), 0u, lf.shape == 8u);
+  var packed = 1u | (((q4.x << 4u) | q4.y) << 8u) | (u32(lf.across * 255.0 + 0.5) << 16u) | (tq << 24u);
+  if (LEAF_DEBUG) {
+    let code = select(select(0.0, 0.3, lf.shape == 6u), 0.9, lf.shape == 8u);
+    packed = 10u | (u32(code * 255.0) << 16u);
+  }
   return vegVert(lf.pos, lf.nrm, packed, vec3f(0.0), ii);
 }
 

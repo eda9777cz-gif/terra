@@ -476,7 +476,8 @@ impl VegRenderer {
             cache: None,
         });
         let leaf_pipes = LEAF_SEGS.map(|segs| {
-            let consts = [("LEAF_SEGS", segs as f64)];
+            let dbg = if std::env::var("TERRA_LEAF_DEBUG").is_ok() { 1.0 } else { 0.0 };
+            let consts = [("LEAF_SEGS", segs as f64), ("LEAF_DEBUG", dbg)];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("listy"),
                 layout: Some(&layout),
