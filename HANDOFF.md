@@ -114,6 +114,23 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   Další kroky: změřit výkon na RTX 3060 (listy LOD0 až 16 k × 60 vrcholů), kůra – reliéf zblízka
   (parallax/displacement), jemnější letorosty (větvičky pod úrovní metameru), vítr podle tuhosti os,
   přesličník (řidší větévky vypadají zblízka jako pásky), vzhled LOD1 (řídké koruny v 30–90 m).
+- 21. 12. 00:20–01:30 (plánovaná úloha, převzato ze Swash, MIT): **pěna** – `foamgpu.rs` + `shaders/foam_bake.wgsl`
+  (jen vrstva „lace“: seed/relax disků, raster_lace, histogram→cdf, rank_lace, finish_lace, mipmapy; 1024²,
+  dlaždice 6,4 m, upečení ~1,8 s na lavapipe), unášení dvou fází `shaders/foam_drift.wgsl` (perioda 2,4 s,
+  relaxace protažení, suché buňky přebírají vzor přitékající vody; výstup drift + proud (u, v, stoupání, hladina)
+  toroidně, group1 binding 8/9), ve `scene.wgsl` funkce `foamLook`/`foamShade` (T = mean − spread·G, reliéf,
+  vlastní stín, okluze; tabulka odezvy „response“ nahrazena 3bodovou Gauss-Hermite). Mimo okno simulace se
+  krajka kreslí s analytickou hustotou příboje a klidným vzorem. **Kaustiky** – `shaders/caustics.wgsl`
+  (Caustics.ts: mřížka 384² nad oknem se láme podle slunce a aditivně rasterizuje do R16F 512², jednou za
+  vykreslený snímek z `Renderer::render`), `causticGain` v `shadeTerrain` pod vodou + stín pěny nad bodem.
+  **Voda** – `waterShade` (stín čela vlny), modulace vlnek podle stoupání hladiny, absorpce + jednonásobný
+  rozptyl se zákalem a bublinami, odvrácené čelo ve vlastním stínu. **Písek** – mokré albedo podle Hapkeho
+  (`sandMoistAlbedo`), Oren-Nayar s mnohonásobným rozptylem (`sandDiffuse`), `sandEnclosure` (bed_enclosure)
+  + barevné mezi-odrazy, odtékající film na písku (`sandFilm`, sand_filmAt), hranice mokrého písku
+  bez schodů (`sandMoist` bilineárně s ohnutím souřadnic). TAA: záporná vzdálenost v HDR = pohyblivá pěna → kratší historie (bez vektorů pohybu
+  by se krajka rozmazala). **Nepřevzato zatím:** malé bubliny raft/dome a jejich odlesky (foam_micro, glitter),
+  roller (převalující se čelo), spray, podvodní pohled (underwater/*), zrna
+  písku z pečených map (sand_grains). Naskenované modely (Poly Haven) se nepřebírají – pravidlo bez assetů.
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.

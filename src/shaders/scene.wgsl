@@ -323,9 +323,19 @@ fn sandMoist(p: vec2f) -> f32 {
   if (cell <= 0.0) { return -1.0; }
   let c = floor(p / cell);
   if (any(abs(c - sandU.window.xy) > vec2f(sandU.window.w * 0.5 - 3.0))) { return -1.0; }
+  // bilineárně s ohnutím souřadnic: hranice mokrého písku sleduje buňky vody (10 cm) – bez ohnutí má schody
   let n = i32(sandU.window.w);
-  let ci = vec2i(c);
-  return textureLoad(sandTex, vec2i(((ci.x % n) + n) % n, ((ci.y % n) + n) % n), 0).g;
+  let wq = p + (vec2f(noise2(p * 5.0), noise2(p * 5.0 + 17.0)) - 0.5) * 0.16 + (vec2f(noise2(p * 23.0 + 3.0), noise2(p * 23.0 + 9.0)) - 0.5) * 0.04;
+  let g2 = wq / cell - 0.5;
+  let ci = vec2i(floor(g2));
+  let f = g2 - floor(g2);
+  var m = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let q = ci + vec2i(k & 1, k >> 1);
+    let w = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, (k >> 1) == 1);
+    m += textureLoad(sandTex, vec2i(((q.x % n) + n) % n, ((q.y % n) + n) % n), 0).g * w;
+  }
+  return m;
 }
 
 fn sandH(p: vec2f) -> f32 {
@@ -1691,6 +1701,38 @@ fn sandEnclosure(xz: vec2f, y: f32, radius: f32) -> vec2f {
   }
   return vec2f(open / 8.0, bounce / 4.0);
 }
+// Odtékající zrcadlo na písku (Swash sand_filmAt, MIT): jak voda vsakuje, film se trhá na skvrny s ostrými
+// okraji, které se zmenšují a mizí; voda vydrží nejdéle v prohlubních. Vzor se pomalu plazí (2 cm/s),
+// aby každá vlna nenechala skvrny na stejném místě. Vrací (pokrytí, okraj, sklon x, sklon z).
+fn sandFilmNoise(xz: vec2f) -> f32 {
+  let m = mat2x2f(0.8, 0.6, -0.6, 0.8) * (1.0 / 1.67);
+  let s = 0.02 * surfU.drift.y;
+  let creep = vec2f(0.6, 0.8) * (s - 2004.0 * floor(s / 2004.0));
+  let a = noise2((xz + creep) / 0.24);
+  let b = noise2(m * (xz - creep) * 10.0 + 0.37);
+  let t = 0.5 * (a + b);
+  return select(1.0 - 2.0 * (1.0 - t) * (1.0 - t), 2.0 * t * t, t < 0.5);
+}
+fn sandFilm(xz: vec2f, gloss: f32, relief: f32, pixel: f32) -> vec4f {
+  if (gloss < 0.003) { return vec4f(0.0); }
+  let e = max(pixel, 0.006);
+  let c = sandFilmNoise(xz);
+  let grad = vec2f(sandFilmNoise(xz + vec2f(e, 0.0)) - c, sandFilmNoise(xz + vec2f(0.0, e)) - c) / e;
+  let steep = max(length(grad), 0.25);
+  let level = gloss * 1.10 - 0.05 - c - clamp(relief * 26.0, -0.30, 0.30);
+  let d = level / steep;
+  let soft = 0.0012 + 0.55 * pixel;
+  let cov = smoothstep(-soft, soft, d);
+  let inside = max(d, 0.0);
+  let depth = 0.0011 * smoothstep(0.0, 0.5, gloss) + 0.0005;
+  let width = 0.0048;
+  let rim = exp(-inside / width);
+  let slope = -grad / steep * (depth / width) * rim * cov * min(1.0, width / max(pixel, 1e-5));
+  // okraj: nasáklý písek těsně vně skvrny je hladší (světlý obrys skvrn proti slunci)
+  let margin = exp(min(d, 0.0) / max(0.0075, 0.6 * pixel)) * min(1.0, 0.0075 / max(pixel, 1e-5)) * smoothstep(0.0, 0.1, gloss);
+  return vec4f(cov, margin, slope);
+}
+
 // zisk kaustik v bodě dna p pod hladinou level (mapa z caustics.wgsl, mimo ni procedurální síť)
 fn causticGain(p: vec3f, depth: f32) -> f32 {
   let proc = caustics(p.xz);
@@ -1723,7 +1765,9 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   // vlhký písek je tmavší, lesklý (vodní film na zrnech) je jen nasycený písek
   var sat = wet;
   if (smo >= 0.0 && p.y > waterLevel - 0.05) {
-    wet = max(wet * 0.5, smoothstep(0.05, 0.6, smo));
+    // okraj mokrého písku je nepravidelný (kapilární vzlínání se liší zrno od zrna)
+    let edgeN = (noise2(p.xz * 9.0) - 0.5) * 0.16 + (noise2(p.xz * 37.0) - 0.5) * 0.08;
+    wet = max(wet * 0.5, smoothstep(0.05, 0.6, smo + edgeN));
     sat = max(smoothstep(0.85, 1.0, smo), select(0.0, 1.0, simT.x > 0.002));
   }
   // jemný detail: vlnky v písku, zrnitost kamene
@@ -1974,6 +2018,29 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     var under2 = mix(col * 0.92, sedCol, turb * smoothstep(0.003, 0.04, simT.x) * 0.8);
     var fc = mix(under2, refl, Ff);
     col = mix(col, fc, film);
+  }
+  // odtékající film: lesklé skvrny vody na písku, který právě osychá po vlně
+  if (swT > 0.0 && simT.x <= 0.0006 && !under && sandW > 0.3) {
+    let gloss = smoothstep(0.90, 1.0, simT.z) * swT;
+    let pixS = pixelFoot(camdN, max(dot(n, -rd), 0.05));
+    let fm = sandFilm(p.xz, gloss, sd.x, pixS);
+    if (fm.x + fm.y > 0.0) {
+      let skin = normalize(n + vec3f(-fm.z, 0.0, -fm.w));
+      let nv = clamp(dot(skin, -rd), 0.02, 1.0);
+      let Fs = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+      let rf = reflect(rd, skin);
+      let mirror = sky(normalize(vec3f(rf.x, abs(rf.y), rf.z)), false) * (1.0 - 0.6 * g.sky_amb.w);
+      let hf = normalize(L - rd);
+      let a2f = 0.12 * 0.12 * 0.12 * 0.12;
+      let nhf = max(dot(skin, hf), 0.0);
+      let ddf = nhf * nhf * (a2f - 1.0) + 1.0;
+      let glintF = a2f / (PI * ddf * ddf) / max(4.0 * nv * max(dot(skin, L), 0.05), 0.05) * max(dot(skin, L), 0.0) * (0.02 + 0.98 * pow(1.0 - max(dot(hf, -rd), 0.0), 5.0));
+      // pod filmem písek nemá rozhraní se vzduchem: tmavší, bez vlastního lesku
+      col = mix(col, col * (1.0 - Fs) * 0.80 + mirror * Fs + sunE * glintF, fm.x);
+      // nasáklý okraj: hladký, lesklý
+      let hM = pow(max(dot(n, hf), 0.0), 60.0) * 0.08;
+      col += sunE * hM * fm.y * (1.0 - fm.x) * max(dot(n, L), 0.0);
+    }
   }
   // pěna na filmu a pěna, která zůstala ležet na odtékajícím písku: krajka unášená proudem (Swash)
   if (swT > 0.0 && simT.y > 0.003 && !under) {

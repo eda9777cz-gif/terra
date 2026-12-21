@@ -67,9 +67,18 @@ fn moistureSource(xz: vec2f, th: f32) -> f32 {
     let half = u.surf.w * 0.5;
     let sc = floor(xz / u.surf.z);
     if (all(abs(sc - u.surf.xy) < vec2f(half - 2.0))) {
+      // bilineárně (buňka vody 10 cm je 4× větší než buňka písku): jinak má hranice mokrého písku schody
       let m2 = i32(u.surf.w);
-      let s = textureLoad(surfTex, vec2i(wrapi(i32(sc.x), m2), wrapi(i32(sc.y), m2)), 0);
-      if (s.r > 0.002) { m = 1.0; }
+      let gp = xz / u.surf.z - 0.5;
+      let c = vec2i(floor(gp));
+      let f = gp - floor(gp);
+      var s = vec4f(0.0);
+      for (var k = 0; k < 4; k++) {
+        let q = c + vec2i(k & 1, k >> 1);
+        let w = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, (k >> 1) == 1);
+        s += textureLoad(surfTex, vec2i(wrapi(q.x, m2), wrapi(q.y, m2)), 0) * w;
+      }
+      m = max(m, smoothstep(0.0005, 0.003, s.r));
       m = max(m, s.b * 0.9);
     }
   }
