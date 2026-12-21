@@ -157,6 +157,56 @@ fn headless(args: &Args) {
             (p + Vec3::Y * 1.7, y, -0.08)
         }
     };
+    // ladicí kamera u stromu: TERRA_CAM_TREE=druh[:vzdálenost_v_násobcích_výšky[:index[:výška_cíle]]]
+    let (pos, yaw, pitch) = match std::env::var("TERRA_CAM_TREE").ok().zip(world.vegetation.as_ref().zip(world.flora.as_ref())) {
+        Some((spec, (veg, flora))) => {
+            let mut it = spec.split(':');
+            let id = it.next().unwrap_or("");
+            let k: f32 = it.next().and_then(|s| s.parse().ok()).unwrap_or(1.1);
+            let nth: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let aim: f32 = it.next().and_then(|s| s.parse().ok()).unwrap_or(0.45);
+            let mut cand: Vec<_> = veg.instances.iter()
+                .filter(|p| flora.species.get(p.species as usize).map_or(false, |s| s.id == id))
+                .collect();
+            // nejvyšší jedinci první (dospělý strom)
+            cand.sort_by(|a, b| b.height.partial_cmp(&a.height).unwrap());
+            match cand.get(nth.min(cand.len().saturating_sub(1))) {
+                Some(p) => {
+                    let base = Vec3::from(p.pos);
+                    let d = (p.height * k).max(1.2);
+                    // kamera z moře (na stranu nižšího terénu), aby výhled nezakryly jiné stromy
+                    let mut best = (0.0f32, f32::MAX);
+                    for i in 0..24 {
+                        let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                        let e = Vec3::new(base.x + a.sin() * d, 0.0, base.z - a.cos() * d);
+                        let h = world.terrain.height_at(e.x, e.z);
+                        if h < 0.2 { continue; } // ne ve vodě
+                        // penalizace: jiné rostliny mezi kamerou a stromem (koruna protíná zorný paprsek)
+                        let mut pen = 0.0;
+                        for q in &veg.instances {
+                            if std::ptr::eq(q, *p) || q.height < 1.0 { continue; }
+                            let qp = Vec3::new(q.pos[0], 0.0, q.pos[2]);
+                            let ab = Vec3::new(base.x, 0.0, base.z) - e;
+                            let f = ((qp - e).dot(ab) / ab.length_squared()).clamp(0.0, 0.85);
+                            let dd = (e + ab * f - qp).length();
+                            if dd < q.crown_radius.max(0.5) + 0.5 { pen += q.height.min(8.0); }
+                        }
+                        let score = pen + h * 0.3;
+                        if score < best.1 { best = (a, score); }
+                    }
+                    let a = best.0;
+                    let eye_y = world.terrain.height_at(base.x + a.sin() * d, base.z - a.cos() * d).max(0.3) + 1.7;
+                    let eye = Vec3::new(base.x + a.sin() * d, eye_y, base.z - a.cos() * d);
+                    let tgt = base + Vec3::Y * (p.height * aim).max(0.3);
+                    let dir = (tgt - eye).normalize();
+                    log::info!("kamera u {id}: vyska {:.1} m, oko {:.1},{:.1},{:.1}", p.height, eye.x, eye.y, eye.z);
+                    (eye, dir.x.atan2(-dir.z), dir.y.asin())
+                }
+                None => (pos, yaw, pitch),
+            }
+        }
+        None => (pos, yaw, pitch),
+    };
     // náhled těla: kamera v očích hráče stojícího na terénu
     let pos = if args.body { Vec3::new(pos.x, world.terrain.height_at(pos.x, pos.z).max(0.0) + 1.685, pos.z) } else { pos };
     let (_a, device, queue) = pollster::block_on(gpu(None));

@@ -68,7 +68,19 @@ fn vs_veg(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
 @vertex
 fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
   let per = 12u * LEAF_SEGS;
-  let lf = leafVertex(vi / per, vi % per, LEAF_SEGS);
+  var lf = leafVertex(vi / per, vi % per, LEAF_SEGS);
+  if (lf.shape == 8u) {
+    // Větévky přesličníku (~1 mm) jsou zdálky užší než pixel a koruna by „zmizela“ (holé větve).
+    // Šířka se proto drží aspoň na ~0,9 px (náhrada pokrytí za stovky tisíc skutečných větévek).
+    let ins = vis[ii] & 0x3FFFFFFFu;
+    let c0 = vinst[ins * 7u];
+    let c1 = vinst[ins * 7u + 1u];
+    let c2 = vinst[ins * 7u + 2u];
+    let wpos = c0.xyz * lf.pos.x + c1.xyz * lf.pos.y + c2.xyz * lf.pos.z + vec3f(c0.w, c1.w, c2.w);
+    let px = 2.0 * length(wpos - vu.cam.xyz) * g.cam_pos.w / max(g.res.y, 1.0);
+    let wmin = 0.45 * px / max(length(c0.xyz), 1e-3);
+    lf.pos += lf.sdir * max(wmin - lf.hw, 0.0);
+  }
   let q4 = vec2u(clamp(lf.va, vec2f(0.0), vec2f(1.0)) * 15.0 + 0.5);
   // tenké větévky přesličníku se netřepetají jako čepele (jinak by je TAA rozmazalo do pásků)
   let tq = select(u32(lf.t * 255.0 + 0.5), 0u, lf.shape == 8u);

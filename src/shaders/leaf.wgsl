@@ -58,6 +58,8 @@ struct LeafVert {
   t: f32,       // 0 báze .. 1 špička
   va: vec2f,    // variace, okluze
   shape: u32,
+  sdir: vec3f,  // směr od žebra k tomuto vrcholu napříč čepelí (0 na žebru)
+  hw: f32,      // poloviční šířka čepele v tomto místě (prostor prototypu)
 };
 
 // Vrchol `lv` (0 .. 12·LEAF_SEGS) listu `li`.
@@ -143,5 +145,7 @@ fn leafVertex(li: u32, lv: u32, segs: u32) -> LeafVert {
   o.t = clamp(max(tb, 0.0), 0.0, 1.0);
   o.va = vec2f(vr, ao);
   o.shape = shape;
+  o.sdir = s2 * side;
+  o.hw = w;
   return o;
 }

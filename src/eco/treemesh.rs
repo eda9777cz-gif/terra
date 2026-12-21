@@ -605,23 +605,87 @@ fn leaves(m: &mut PlantMesh, sp: &Species, g: &Grown, lod: Lod, rng: &mut Rng) {
     let c = g.center;
     let ext = g.extent;
     let mut carry = 0.0f32;
-    // zachování stejných listů napříč LOD: rng se zde nespotřebovává nerovnoměrně podle LOD
+    let mut carry_full = 0.0f32;
+    let lat_ang = sp.form.branching.angle_deg.clamp(25.0, 70.0).to_radians();
+    let weeping = sp.form.architecture == "Champagnat";
+    // listů na jeden letorost (větvičku pod úrovní metameru kostry)
+    let per_twig = match arr {
+        LeafArrangement::Clustered => 9.0,
+        LeafArrangement::Opposite => 8.0,
+        LeafArrangement::Whorled => 9.0,
+        LeafArrangement::Alternate => 7.0,
+    } * (0.12 / lm.max(0.02)).clamp(0.5, 1.6);
+    // zachování stejných listů napříč LOD: rozvržení letorostů závisí jen na plném počtu listů
     for &i in &young {
         let sgm = &segs[i];
-        carry += n_lod * sgm.light.max(0.05) / wsum;
+        let wl = sgm.light.max(0.05) / wsum;
+        carry += n_lod * wl;
         let cnt = carry.floor() as u32;
         carry -= cnt as f32;
+        carry_full += n_full * wl;
+        let cnt_full = carry_full.floor() as u32;
+        carry_full -= cnt_full as f32;
         if cnt == 0 {
             continue;
         }
-        let dir = (sgm.b - sgm.a).normalize_or_zero();
-        let u = perp(dir);
-        let v = dir.cross(u);
+        let sdir = (sgm.b - sgm.a).normalize_or_zero();
+        let su = perp(sdir);
+        let sv = sdir.cross(su);
         let outer = ((sgm.b - c).length() / ext).clamp(0.0, 1.0);
         let ao = 0.35 + 0.65 * outer;
-        let rr = sgm.radius;
+        // Letorosty: krátké tenké větvičky z uzlů mladého segmentu kostry; listy sedí na nich, ne přímo
+        // na metru dlouhém článku kostry (jinak koruna vypadá jako „bambule“ na holých prutech).
+        let twigs: Vec<Twig> = if shape == 8 {
+            vec![Twig { p0: sgm.a, p1: sgm.a.lerp(sgm.b, 0.5), p2: sgm.b, r: sgm.radius }]
+        } else {
+            let mut tr = Rng::new(0x7_1A6 ^ (i as u64).wrapping_mul(0x9E37_79B9) ^ (sgm.b.x.to_bits() as u64) << 21);
+            let n_tw = ((cnt_full.max(cnt) as f32 / per_twig).round() as usize).clamp(1, 10);
+            let terminal = !has_kid[i];
+            let ph = tr.f() * 6.28;
+            (0..n_tw)
+                .map(|tw| {
+                    let clustered = arr == LeafArrangement::Clustered;
+                    let rnd = tr.f();
+                    let lt = if clustered { (lm * 0.9).clamp(0.04, 0.22) } else { (lm * 2.4).clamp(0.07, 0.5) } * (0.7 + 0.6 * rnd);
+                    let (p0, d) = if terminal && tw + 1 == n_tw {
+                        // vrcholový letorost prodlužuje osu
+                        (sgm.b, (sdir + tr.unit() * 0.15).normalize_or_zero())
+                    } else {
+                        let f = if clustered { 0.7 + 0.3 * (tw as f32 + 0.5) / n_tw as f32 } else { 0.3 + 0.65 * (tw as f32 + 0.5) / n_tw as f32 };
+                        let az = tw as f32 * div.max(1.4) + ph;
+                        let radial = su * az.cos() + sv * az.sin();
+                        let a = lat_ang * (0.8 + 0.4 * tr.f());
+                        let up = if weeping { -0.25 } else { 0.25 };
+                        (sgm.a.lerp(sgm.b, f), (sdir * a.cos() + radial * a.sin() + Vec3::Y * up).normalize_or_zero())
+                    };
+                    let p2 = p0 + d * lt - Vec3::Y * (lt * lt * if weeping { 0.8 } else { 0.25 });
+                    let p1 = p0 + d * (lt * 0.5) + tr.unit() * (lt * 0.08);
+                    let r = (sgm.radius * 0.5).min(0.0012 + lt * 0.008).max(0.001);
+                    Twig { p0, p1, p2, r }
+                })
+                .collect()
+        };
+        if lod == Lod::Full && shape != 8 {
+            for tw in &twigs {
+                twig_mesh(m, tw, ao, rng.f());
+            }
+        }
+        let n_tw = twigs.len() as u32;
         let mut phase = rng.f() * 6.28;
-        for k in 0..cnt {
+        for kk in 0..cnt {
+            // letorost tohoto listu (souvislé bloky) a pořadí listu na něm
+            let tw = ((kk * n_tw) / cnt).min(n_tw - 1);
+            let k0 = (tw * cnt).div_ceil(n_tw);
+            let k1 = ((tw + 1) * cnt).div_ceil(n_tw).max(k0 + 1);
+            let k = kk - k0;
+            let cnt = k1 - k0;
+            let twg = &twigs[tw as usize];
+            let (sgm_a, sgm_b) = (twg.p0, twg.p2);
+            let _ = sgm_a;
+            let dir = (sgm_b - twg.p0).normalize_or_zero();
+            let u = perp(dir);
+            let v = dir.cross(u);
+            let rr = twg.r;
             // poloha podél letorostu a azimut podle fylotaxe
             let (f, az, spread) = match arr {
                 LeafArrangement::Clustered => {
@@ -647,7 +711,8 @@ fn leaves(m: &mut PlantMesh, sp: &Species, g: &Grown, lod: Lod, rng: &mut Rng) {
             };
             phase += 0.0;
             let radial = u * az.cos() + v * az.sin();
-            let p = sgm.a.lerp(sgm.b, f) + radial * rr;
+            let p = twg.at(f) + radial * rr;
+            let dir = if shape == 8 { dir } else { twg.tangent(f) };
             let (ld, up, droop, fold);
             if shape == 8 {
                 // převislé zelené větévky přesličníku
@@ -693,5 +758,66 @@ fn leaves(m: &mut PlantMesh, sp: &Species, g: &Grown, lod: Lod, rng: &mut Rng) {
                 m.leaves.push(leaf_rec(p, ld, up, l_draw, w_draw, shape, var, ao, droop, fold, petiole));
             }
         }
+    }
+}
+
+/// Letorost: kvadratická Bézierova křivka s poloměrem u báze.
+struct Twig {
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    r: f32,
+}
+
+impl Twig {
+    fn at(&self, t: f32) -> Vec3 {
+        let s = 1.0 - t;
+        self.p0 * (s * s) + self.p1 * (2.0 * s * t) + self.p2 * (t * t)
+    }
+    fn tangent(&self, t: f32) -> Vec3 {
+        ((self.p1 - self.p0) * (1.0 - t) + (self.p2 - self.p1) * t).normalize_or_zero()
+    }
+}
+
+/// Tenká zúžená trubice letorostu (jen plný LOD; dál jsou větvičky menší než pixel).
+fn twig_mesh(m: &mut PlantMesh, tw: &Twig, ao: f32, var: f32) {
+    const SIDES: u32 = 4;
+    const RINGS: u32 = 3;
+    let base = m.verts.len() as u32;
+    let len = (tw.p1 - tw.p0).length() + (tw.p2 - tw.p1).length();
+    let mut u = perp(tw.tangent(0.0));
+    for k in 0..RINGS {
+        let t = k as f32 / (RINGS - 1) as f32;
+        let c = tw.at(t);
+        let d = tw.tangent(t);
+        u = (u - d * u.dot(d)).try_normalize().unwrap_or_else(|| perp(d));
+        let v = d.cross(u);
+        let r = tw.r * (1.0 - 0.55 * t);
+        for j in 0..=SIDES {
+            let a = j as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let nrm = u * a.cos() + v * a.sin();
+            m.verts.push(Vertex {
+                pos: (c + nrm * r).to_array(),
+                nrm: oct_encode(nrm),
+                packed: pack(MAT_BARK, var, ao),
+                bk: [j as f32 / SIDES as f32, len * t + var * 17.0, r],
+            });
+        }
+    }
+    let cols = SIDES + 1;
+    for k in 0..RINGS - 1 {
+        for j in 0..SIDES {
+            let i0 = base + k * cols + j;
+            let j0 = i0 + cols;
+            m.idx.extend_from_slice(&[i0, j0, i0 + 1, i0 + 1, j0, j0 + 1]);
+        }
+    }
+    // špička
+    let ti = m.verts.len() as u32;
+    let d = tw.tangent(1.0);
+    m.verts.push(Vertex { pos: (tw.p2 + d * tw.r * 0.5).to_array(), nrm: oct_encode(d), packed: pack(MAT_BARK, var, ao), bk: [0.0, len + var * 17.0, tw.r * 0.3] });
+    let last = base + (RINGS - 1) * cols;
+    for j in 0..SIDES {
+        m.idx.extend_from_slice(&[last + j, ti, last + j + 1]);
     }
 }
