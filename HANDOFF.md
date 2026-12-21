@@ -131,6 +131,19 @@ sypké materiály jako částice (DEM) v okolí hráče, ořez podle zakrytí (H
   by se krajka rozmazala). **Nepřevzato zatím:** malé bubliny raft/dome a jejich odlesky (foam_micro, glitter),
   roller (převalující se čelo), spray, podvodní pohled (underwater/*), zrna
   písku z pečených map (sand_grains). Naskenované modely (Poly Haven) se nepřebírají – pravidlo bez assetů.
+- **21. 12. 05:20–07:30 (plánovaná úloha):** kontrola nočních verzí – build, 25 testů a snímky OK (na cloudu je
+  potřeba `apt-get install libasound2-dev mesa-vulkan-drivers`; snímek 640×360 / 6 snímků trvá na 2 jádrech
+  ~6–10 min). Hotovo: **jemné letorosty** (`treemesh.rs`: `Twig`, `twig_mesh` – z uzlů mladých článků kostry
+  vyrůstají 7–50 cm větvičky podle úhlu větvení a fylotaxe, listy sedí na nich; rozvržení závisí jen na plném
+  počtu listů, takže je stejné ve všech LOD; trubice jen v LOD0, +~100 k troj. u velkého stromu);
+  **větévky přesličníku drží zdálky šířku ≥ ~0,9 px** (`vs_leaf`, náhrada pokrytí – dřív Casuarina zdálky
+  vypadala jako holý suchý strom); **kůra** – síť trhlin jako protažený Voronoi periodický po obvodu
+  (`bkVoronoi`: vzdálenost od hranice v metrech přes inverzní transpozici měřítka, plynulé zvlnění noise3 na
+  válci, druhá úroveň mělkých trhlin) místo klikatých čárek. Ladicí kamera:
+  `TERRA_CAM_TREE=druh[:vzdálenost×výška[:pořadí[:výška cíle]]]` (vybere výhled bez zakrytí jinými korunami).
+  Pozn.: test `geometrie_rostlin_rozpocet` má limit 20 s a při souběžném renderu na 2 jádrech občas nestihne.
+  Další kroky stromů: kůra Diamond/Plated/Scaly zkontrolovat zblízka (Calophyllum, Casuarina), tmavší a
+  sytější listy v protisvětle porovnat s fotkou, vítr podle tuhosti os, LOD1 koruny (30–90 m) řídké.
 **Zbývá z požadavků:** lepší textury trávy/písku/kamene, simulaci příboje případně přesunout na GPU
 (CPU ~5 ms na 2 jádrech), ležící kmen bez kolize, otisk zářezu na kmeni, rozbíjení kamenů, kreslení
 po kamenech (Olivier), realističtější stromy (uživatel stále nespokojen), změřit výkon na RTX 3060.
