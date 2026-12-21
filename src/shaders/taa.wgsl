@@ -11,7 +11,10 @@ fn itm(c: vec3f) -> vec3f { return c / max(1.0 - luminance(c), 1e-4); }
 fn fs(in: VSOut) -> @location(0) vec4f {
   let ip = vec2i(in.pos.xy);
   let dims = vec2i(textureDimensions(cur));
-  let c = textureLoad(cur, ip, 0);
+  let c0 = textureLoad(cur, ip, 0);
+  // záporná vzdálenost: pohyblivá pěna – bez vektorů pohybu jen krátká historie
+  let moving = c0.a < 0.0;
+  let c = vec4f(c0.rgb, abs(c0.a));
   // relativní tonemapping před ořezem okolí: stabilní i pro velký HDR rozsah
   let scale = 1.0 / max(luminance(textureLoad(cur, dims / 2, 0).rgb), 1e-3);
   var mn = vec3f(1e9);
@@ -38,7 +41,7 @@ fn fs(in: VSOut) -> @location(0) vec4f {
     if (all(uvp > vec2f(0.0)) && all(uvp < vec2f(1.0))) {
       let h = textureSampleLevel(hist, samp, uvp, 0.0);
       let hc = clamp(tm(h.rgb * scale), mn, mx);
-      outc = itm(mix(hc, tm(c.rgb * scale), 0.1)) / scale;
+      outc = itm(mix(hc, tm(c.rgb * scale), select(0.1, 0.55, moving))) / scale;
       alpha = 0.1;
     }
   }

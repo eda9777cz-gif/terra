@@ -92,6 +92,12 @@ Na Linuxu bez GPU funguje přes softwarový Vulkan (mesa lavapipe): `WGPU_BACKEN
 - **Kameny a žabky (náběh F1)**: 32 volných kamenů na pláži (`src/stones.rs`): zvednutí, hod s nabitím
   (síla z energie paže a hmotnosti), odpor vzduchu, kutálení a tření o písek, vztlak a odpor ve vodě,
   žabky podle úhlu dráhy, rychlosti a rotace (Clanet et al. 2004); vykreslení jako SDF se stíny; testy.
+- **Pěna a materiál vody (podle Swash)**: pěna je pole tloušťky T = střední(D) − rozptyl(D)·G, kde D je hustota
+  pěny ze simulace a G pečená krajka (síť otvorů 5–38 cm z poskládaných „bublin“, gaussovské pořadí, mipmapy);
+  vzor unáší proud ve dvou fázích, které se střídavě nulují (2,4 s), takže se krajka pohybuje s vodou a netrhá
+  se do nití. Kopečky pěny mají reliéf, vlastní stín a měkký teplý přechod do stínu. Kaustiky se počítají
+  promítnutím simulované hladiny (+ drobné vlnky) na dno se zachováním energie; čelo vlny vrhá stín na vodu
+  před sebou a jeho odvrácená strana je ve vlastním modrém stínu.
 - **Písek** (`src/sand.rs`): stopy bosých chodidel z krokového cyklu (hloubka podle vlhkosti a zatížení,
   val z vytlačeného písku, sesuv podle úhlu vnitřního tření 33° / vlhký písek strmější), smývání v příboji,
   zblízka jednotlivá zrna (křemen, korál, tmavé minerály, foraminifery), úlomky lastur a třpyt krystalů.
@@ -152,4 +158,9 @@ tools/         gen_flora.py – autorský generátor dat flóry (zdroj pravdy js
 
 ## Poděkování
 
-Schéma simulace mělké vody (`src/shaders/water_sim.wgsl`) vychází z projektu [Swash](https://github.com/Zicore/swash) (Zicore, licence MIT).
+Z projektu [Swash](https://github.com/Zicore/swash) (Zicore, licence MIT, text v `third_party/SWASH_LICENSE.txt`) vychází:
+schéma simulace mělké vody (`src/shaders/water_sim.wgsl`), pečená krajka pěny a její unášení proudem
+(`src/shaders/foam_bake.wgsl`, `src/foamgpu.rs`, `src/shaders/foam_drift.wgsl`, funkce `foam*` ve `scene.wgsl`),
+kaustiky promítnutím hladiny na dno (`src/shaders/caustics.wgsl`), vlastní stín čela vlny, modulace vlnek,
+absorpce a rozptyl ve vodě (`shadeWater`), materiál písku (mokré albedo podle Hapkeho, difuze zrnitého povrchu,
+zakrytí oblohy reliéfem, barevné mezi-odrazy), doostření CAS a stíny drobného reliéfu písku.

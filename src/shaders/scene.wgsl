@@ -42,9 +42,21 @@ struct SandU {
 // simulace příboje u hráče (surf.rs): r = hloubka vody (m), g = pěna, b = mokrost písku, a = sediment
 struct SurfU {
   window: vec4f, // xy = buňka středu okna, z = velikost buňky (m), w = M (0 = neaktivní)
+  drift: vec4f,  // x = váha fáze B unášení pěny, y = čas hodin unášení
+  caus: vec4f,   // xy = střed mapy kaustik (m), z = rozměr (m), w = zapnuto
+  caus2: vec4f,  // xy = zkosení mapy kaustik podél lomeného slunce
 };
 @group(1) @binding(6) var surfTex: texture_2d<f32>;
 @group(1) @binding(7) var<uniform> surfU: SurfU;
+// unášení pěny (foam_drift.wgsl): xy = posun fáze A, zw = fáze B (toroidní)
+@group(1) @binding(8) var driftTex: texture_2d<f32>;
+// proud: xy = rychlost (m/s), z = rychlost stoupání hladiny (m/s), w = hladina (toroidní)
+@group(1) @binding(9) var flowTex: texture_2d<f32>;
+// pečená krajka pěny (foamgpu.rs): x = G, yz = gradient G na metr, w = G²
+@group(1) @binding(10) var laceTex: texture_2d<f32>;
+@group(1) @binding(11) var laceSamp: sampler;
+// kaustiky promítnuté z hladiny na dno (caustics.wgsl)
+@group(1) @binding(12) var causTex: texture_2d<f32>;
 
 fn surfLoad(c: vec2i) -> vec4f {
   let n = i32(surfU.window.w);
@@ -62,6 +74,242 @@ fn surfAt(p: vec2f) -> vec4f {
   let c = vec2i(floor(g2));
   let f = g2 - floor(g2);
   return mix(mix(surfLoad(c), surfLoad(c + vec2i(1, 0)), f.x), mix(surfLoad(c + vec2i(0, 1)), surfLoad(c + vec2i(1, 1)), f.x), f.y);
+}
+
+// bilineárně z toroidní textury okna simulace
+fn torBil(t: texture_2d<f32>, p: vec2f) -> vec4f {
+  let n = i32(surfU.window.w);
+  let g2 = p / surfU.window.z - 0.5;
+  let c = vec2i(floor(g2));
+  let f = g2 - floor(g2);
+  var o = vec4f(0.0);
+  for (var k = 0; k < 4; k++) {
+    let q = c + vec2i(k & 1, k >> 1);
+    let w = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, (k >> 1) == 1);
+    o += textureLoad(t, vec2i(((q.x % n) + n) % n, ((q.y % n) + n) % n), 0) * w;
+  }
+  return o;
+}
+
+// ---------------------------------------------------------------- pěna (podle Swash, src/shaders/foam.wgsl, MIT)
+// Jediné spojité pole T (místní tloušťka pěny) rozhoduje o všem: T ≤ 0 bez pěny, 0–0,5 jednotlivé bubliny
+// a průsvitný závoj, 0,25–0,95 jemná bílá pěna, nad 0,6 souvislý bílý příkrov s kopečky. T je hustota
+// ze simulace porovnaná s pečenou krajkou G, která se pohybuje s vodou (dvě fáze unášení).
+const FOAM_LACE_TILE: f32 = 6.4;
+const FOAM_RIDGE: f32 = 0.040;
+const FOAM_LUMP: f32 = 0.0125;
+const FOAM_CRUMB_SCALE: f32 = 4.5;
+const FOAM_CRUMB: f32 = 0.46;
+const FOAM_CRUMB_RELIEF: f32 = 0.22;
+
+// pomalé ohnutí materiálových souřadnic, aby se dlaždice krajky nikdy nesrovnala sama se sebou
+fn foam_warp(p: vec2f) -> vec2f {
+  let a = sin(p.yx * vec2f(0.83, 0.71) + vec2f(1.3, 4.1));
+  let b = sin(p.yx * vec2f(0.37, 0.43) + a * 0.8 + vec2f(2.7, 0.4));
+  return vec2f(a.x * 0.13 + b.x * 0.34, a.y * 0.15 + b.y * 0.31);
+}
+// střední tloušťka, její rozptyl a jejich derivace podle hustoty: víc pěny zvětší průměr i rozdíly,
+// takže i bohatý vor má mezi bílými kopečky tenká okna
+fn foam_profile(D: f32, lacing: f32) -> vec4f {
+  let d = max(D, 1e-4);
+  let k = 1.0 / (1.0 + 0.22 * d);
+  let amount = d * k;
+  let mean = 1.25 * amount - 0.12 + 0.3 * log(d / (d + 0.15));
+  let spread = 0.28 + 0.32 * amount * lacing;
+  return vec4f(mean, spread, 1.25 * k * k + 0.045 / (d * (d + 0.15)), 0.32 * k * k * lacing);
+}
+fn foam_lump(D: f32) -> f32 { return FOAM_LUMP * smoothstep(0.35, 1.5, D); }
+fn foam_relief(T: f32, G: f32, lump: f32) -> f32 {
+  let t = max(T - 0.3, 0.0);
+  return FOAM_RIDGE * t * t / (0.25 + t * (0.6 + t)) - lump * G;
+}
+fn foam_relief_slope(T: f32) -> f32 {
+  let t = max(T - 0.3, 0.0);
+  let q = 0.25 + t * (0.6 + t);
+  return FOAM_RIDGE * t * (0.5 + 0.6 * t) / (q * q);
+}
+// difuzní odrazivost vrstvy podle dvouproudového zákona tau / (1 + tau)
+fn foam_scatter(T: f32) -> f32 {
+  let tau = 3.2 * max(T - 0.25, 0.0);
+  return min(1.0, 1.2 * tau / (1.0 + tau));
+}
+// (nejsilnější stlačení, poměr os) z Jacobiho matice unášení
+fn foam_strain(jac: mat2x2f) -> vec2f {
+  let det = jac[0].x * jac[1].y - jac[1].x * jac[0].y;
+  let sum = dot(jac[0], jac[0]) + dot(jac[1], jac[1]);
+  let root = sqrt(max(sum * sum - 4.0 * det * det, 0.0));
+  let big = sqrt(max(0.5 * (sum + root), 1e-4));
+  return vec2f(big, big / max(sqrt(max(0.5 * (sum - root), 0.0)), 0.05 * big));
+}
+// váha fáze B v místě: skvrny se přepínají postupně, pláž nikdy nemění vzor najednou
+fn foam_phase_weight(weightB: f32, xz: vec2f, ratioA: f32, ratioB: f32) -> f32 {
+  let s = 0.5 * (sin(xz.x * 5.1 + 2.0 * sin(xz.y * 2.3)) + sin(xz.y * 4.3 + 2.0 * sin(xz.x * 1.9 + 1.7)));
+  let n = 0.5 + 0.5 * s * (1.5 - 0.5 * s * s);
+  let lean = log2(ratioB / ratioA);
+  let start = 0.04 + 0.52 * mix(n, select(0.0, 1.0, lean > 0.0), 0.5 * smoothstep(0.5, 2.0, abs(lean)));
+  return smoothstep(0.0, 1.0, clamp((weightB - start) / 0.4, 0.0, 1.0));
+}
+fn foam_lace_octave(big: f32) -> vec2f {
+  let o = clamp(log2(big) - 0.65, 0.0, 4.0);
+  return vec2f(floor(o), smoothstep(0.15, 0.85, fract(o)));
+}
+struct FoamLace { G: f32, coarse: f32, variance: f32, slope: vec2f };
+// přidá jednu fázi unášení (váhy jako součty čtverců – každá směs má stejný rozptyl jako jedna fáze)
+fn foam_lace_add(o: ptr<function, FoamLace>, pos: vec2f, jac: mat2x2f, big: f32, w: f32, px: f32) {
+  let oct = foam_lace_octave(big);
+  let split = 1.0 / sqrt(oct.y * oct.y + (1.0 - oct.y) * (1.0 - oct.y));
+  let crumb = w * FOAM_CRUMB * split;
+  let norm = w * sqrt(1.0 - FOAM_CRUMB * FOAM_CRUMB) * split;
+  let p = pos + foam_warp(pos);
+  let texels = f32(textureDimensions(laceTex).x);
+  for (var k = 0; k < 2; k++) {
+    let share = select(1.0 - oct.y, oct.y, k == 1);
+    if (share <= 0.0) { continue; }
+    let v = norm * share;
+    let f = exp2(-oct.x - f32(k)) / FOAM_LACE_TILE;
+    let t = textureSampleLevel(laceTex, laceSamp, p * f + f32(k) * 0.37 + oct.x * 0.37, log2(max(px * big * f * texels, 1e-3)));
+    (*o).G += v * t.x;
+    (*o).coarse += v * t.x;
+    (*o).slope += v * (t.yz * jac) * f * FOAM_LACE_TILE;
+    (*o).variance += v * v * max(t.w - t.x * t.x, 0.0);
+    let u = crumb * share;
+    let fc = f * FOAM_CRUMB_SCALE;
+    let c = textureSampleLevel(laceTex, laceSamp, p * fc + 0.71 + (oct.x + f32(k)) * 0.29, log2(max(px * big * fc * texels, 1e-3)));
+    (*o).G += u * c.x;
+    (*o).slope += u * FOAM_CRUMB_RELIEF * (c.yz * jac) * fc * FOAM_LACE_TILE;
+    (*o).variance += u * u * max(c.w - c.x * c.x, 0.0);
+  }
+}
+// G bez drobků kousek směrem ke slunci (vlastní stín kopečků)
+fn foam_lace_tap(pos: vec2f, offset: vec2f, big: f32, reach: f32) -> f32 {
+  let oct = foam_lace_octave(big);
+  let norm = sqrt((1.0 - FOAM_CRUMB * FOAM_CRUMB) / (oct.y * oct.y + (1.0 - oct.y) * (1.0 - oct.y)));
+  let p = pos + foam_warp(pos) + offset;
+  let texels = f32(textureDimensions(laceTex).x);
+  var G = 0.0;
+  for (var k = 0; k < 2; k++) {
+    let v = norm * select(1.0 - oct.y, oct.y, k == 1);
+    if (v <= 0.0) { continue; }
+    let o = oct.x + f32(k);
+    let f = exp2(-o) / FOAM_LACE_TILE;
+    G += v * textureSampleLevel(laceTex, laceSamp, p * f + o * 0.37, log2(max(reach * big * f * texels, 1.0))).x;
+  }
+  return G;
+}
+
+struct FoamLook {
+  white: f32,      // podíl pixelu: bílá jemná pěna
+  film: f32,       //   průsvitné stěny bublin (závoj)
+  slope: vec2f,    // sklon povrchu pěny (reliéf kopečků)
+  occlusion: f32,  // podíl oblohy
+  shadow: f32,     // vlastní stín kopečků
+  T: f32,
+};
+// Pěna v bodě xz: density 0..2 (hustota z simulace), px = velikost pixelu na povrchu (m),
+// useDrift = materiálové souřadnice ze simulace (jinak klidný vzor).
+fn foamLook(xz: vec2f, density: f32, densSlope: vec2f, depth: f32, px: f32, useDrift: bool) -> FoamLook {
+  var o: FoamLook;
+  o.occlusion = 1.0;
+  o.shadow = 1.0;
+  if (density < 0.004) { return o; }
+  var posA = xz;
+  var posB = xz + vec2f(1.37, 2.71);
+  var jacA = mat2x2f(1.0, 0.0, 0.0, 1.0);
+  var jacB = jacA;
+  var weightB = 0.0;
+  if (useDrift) {
+    let e = surfU.window.z;
+    let d = torBil(driftTex, xz);
+    let ddx = (torBil(driftTex, xz + vec2f(e, 0.0)) - torBil(driftTex, xz - vec2f(e, 0.0))) / (2.0 * e);
+    let ddz = (torBil(driftTex, xz + vec2f(0.0, e)) - torBil(driftTex, xz - vec2f(0.0, e))) / (2.0 * e);
+    posA = xz - d.xy;
+    posB = xz - d.zw;
+    jacA = mat2x2f(vec2f(1.0, 0.0) - ddx.xy, vec2f(0.0, 1.0) - ddz.xy);
+    jacB = mat2x2f(vec2f(1.0, 0.0) - ddx.zw, vec2f(0.0, 1.0) - ddz.zw);
+    weightB = surfU.drift.x;
+  }
+  let A = foam_strain(jacA);
+  let B = foam_strain(jacB);
+  var wB = foam_phase_weight(weightB, xz, A.y, B.y);
+  let apart = length(posA - posB);
+  if (apart < 0.0005 || !useDrift) { wB = 0.0; }
+  let wA = 1.0 - wB;
+  let corr = exp(-pow(apart / 0.112, 1.3));
+  let nrm = 1.0 / sqrt(wA * wA + wB * wB + 2.0 * corr * wA * wB);
+  let kA = wA * nrm * (1.0 - smoothstep(5.0, 13.0, A.x));
+  let kB = wB * nrm * (1.0 - smoothstep(5.0, 13.0, B.x));
+  var lace: FoamLace;
+  lace.variance = max(1.0 - (kA * kA + kB * kB + 2.0 * corr * kA * kB), 0.0);
+  if (kA > 0.0) { foam_lace_add(&lace, posA, jacA, A.x, kA, px); }
+  if (kB > 0.0) { foam_lace_add(&lace, posB, jacB, B.x, kB, px); }
+  let ratio = mix(A.y, B.y, wB);
+  let calm = 1.0 / (1.0 + 0.4 * max(ratio - 2.0, 0.0));
+  // poslední film stéká mezi shluky na písku
+  let lacing = mix(1.12, 1.0, smoothstep(0.004, 0.05, depth));
+  let pr = foam_profile(density, lacing);
+  let T = pr.x - pr.y * lace.G;
+  o.T = T;
+  let spread = pr.y * sqrt(lace.variance);
+  if (T + 3.0 * spread <= 0.0) { return o; }
+  let lump = foam_lump(density);
+  let gradT = (pr.z - pr.w * lace.G) * densSlope - pr.y * calm * lace.slope;
+  o.slope = gradT * foam_relief_slope(T) - lump * calm * lace.slope;
+  // průměr přes rozptyl tloušťky uvnitř pixelu (3 uzly Gauss-Hermite): náhrada tabulky odezvy ze Swash
+  var white = 0.0;
+  var film = 0.0;
+  for (var k = 0; k < 3; k++) {
+    let z = f32(k - 1) * 1.7320508;
+    let w = select(0.6666667, 0.1666667, k != 1);
+    let t = T + z * spread;
+    let wh = foam_scatter(t);
+    // jednotlivé bubliny a závoj: přibývají do T ≈ 0,5, pak je přikryje jemná pěna
+    let bub = smoothstep(0.0, 0.5, t) * 0.55;
+    white += w * wh;
+    film += w * bub * (1.0 - wh);
+  }
+  o.white = white;
+  o.film = film;
+  // vlastní stín: stojí kopeček směrem ke slunci výš než sluneční paprsek?
+  let L = g.sun_dir.xyz;
+  let run = length(L.xz);
+  if (T > 0.05 && run > 0.5 && L.y > 0.0) {
+    let dir = L.xz / run;
+    let rise = L.y / run;
+    let here = foam_relief(pr.x - pr.y * lace.coarse, lace.coarse, lump);
+    var block = 0.0;
+    for (var k = 0; k < 2; k++) {
+      let st = select(0.020, 0.055, k == 1);
+      let reach = max(st * 0.45, px);
+      var G = 0.0;
+      if (kA > 0.0) { G += kA * foam_lace_tap(posA, jacA * dir * st, A.x, reach); }
+      if (kB > 0.0) { G += kB * foam_lace_tap(posB, jacB * dir * st, B.x, reach); }
+      let D = max(density + dot(densSlope, dir) * st, 0.0);
+      let q = foam_profile(D, lacing);
+      block = max(block, smoothstep(-0.10, 0.22, (foam_relief(q.x - q.y * G, G, foam_lump(D)) - here) * calm / st - rise));
+    }
+    o.shadow = 1.0 - 0.80 * block;
+  }
+  let solid = smoothstep(0.5, 1.0, T);
+  o.occlusion = 1.0 - 0.28 * smoothstep(-1.2, 2.2, lace.G) * smoothstep(0.4, 1.0, T) - 0.12 * (1.0 - solid);
+  return o;
+}
+// Jas pěny × pokrytí (premultiplied) a pokrytí v w. normal = hladina/písek pod pěnou.
+fn foamShade(f: FoamLook, normal: vec3f, sunE: vec3f, skyE: vec3f) -> vec4f {
+  let cov = clamp(f.white + f.film, 0.0, 1.0);
+  if (cov <= 0.0) { return vec4f(0.0); }
+  let L = g.sun_dir.xyz;
+  let inv = 1.0 / PI;
+  let se = sunE * f.shadow;
+  // světlo putuje v jemné pěně milimetry, červené nejdál: měkký, lehce teplý přechod do stínu
+  let n = normalize(normal - vec3f(f.slope.x, 0.0, f.slope.y));
+  let nl = dot(n, L);
+  let direct = 0.5 * (nl + sqrt(nl * nl + vec3f(0.024, 0.018, 0.013)));
+  // albeda kalibrovaná tak, že plochá souvislá pěna je 1,3–1,7× jasnější než osvětlený suchý písek
+  let white = vec3f(0.66, 0.655, 0.645) * inv * (se * direct + skyE * (f.occlusion * (0.5 + 0.5 * n.y)));
+  // stěny bublin: film část světla propustí, přechod do stínu je mírný
+  let nlf = max((nl + 0.15) / 1.15, 0.0);
+  let filmC = vec3f(0.55, 0.545, 0.535) * inv * (se * nlf + skyE * (0.45 + 0.45 * n.y));
+  return vec4f(white * f.white + filmC * f.film, cov);
 }
 
 fn sandAt(c: vec2i) -> f32 {
@@ -121,6 +369,8 @@ fn shadowPcf(c: vec4f, layer: i32, bias: f32) -> f32 {
 // šířka polostínu = vzdálenost listu nad povrchem × úhlový průměr Slunce (0,53°, tan = 0,00925).
 // Mezery v listí tak vrhají kulaté „sluneční prasátka“, blízko kmene jsou stíny ostré, od koruny měkké.
 var<private> gPix: vec2f;
+// pixel s pěnou unášenou proudem: TAA ho nesmí dlouho průměrovat (jinak se krajka rozmaže do pruhů)
+var<private> gMove: f32;
 // prokládaný gradientní šum (Jimenez 2014) posouvaný po snímcích – TAA ho zprůměruje
 fn ign(k: f32) -> f32 {
   let p = gPix + vec2f(5.588238, 3.1416) * (g.world.w + k * 17.0);
@@ -1383,6 +1633,77 @@ fn giIrradiance(p: vec3f, n: vec3f, nrays: i32) -> vec3f {
   return E * (PI / f32(nrays));
 }
 
+// ---------------------------------------------------------------- písek (podle Swash materials/sand.wgsl a shaders/sand.wgsl, MIT)
+// Voda v pórech sníží kontrast lomu, světlo urazí mezi rozptyly delší cestu a víc se ho pohltí:
+// albedo jednoho rozptylu w přejde na w^k (k = 1 suchý, 1,8 vlhký, 3,5 nasycený). Tmavé a modré kanály
+// ztratí nejvíc, takže mokrý písek ztmavne a zoranžoví (Hapke).
+fn sandMoistAlbedo(dry: vec3f, path: f32) -> vec3f {
+  let gg = (1.0 - dry) / (1.0 + dry);
+  let w = pow(max(1.0 - gg * gg, vec3f(1e-6)), vec3f(path));
+  let h = sqrt(1.0 - w);
+  return (1.0 - h) / (1.0 + h);
+}
+// okolní zakrytí s barevnými mezi-odrazy (Jimenez et al. 2016): důlky ve světlém písku nešednou, ale hřejí
+fn sandMultibounce(v0: f32, albedo: vec3f) -> vec3f {
+  let a = 2.0404 * albedo - 0.3324;
+  let b = -4.7951 * albedo + 0.6417;
+  let c = 2.7552 * albedo + 0.6903;
+  let v = vec3f(v0);
+  return max(v, ((v * a + b) * v + c) * v);
+}
+// difuzní odraz drsného zrnitého povrchu (Oren-Nayar s mnohonásobným rozptylem), vrací BRDF × cos
+fn sandDiffuse(albedo: vec3f, sigma: f32, nl: f32, nv0: f32, lv: f32) -> vec3f {
+  if (nl <= 0.0) { return vec3f(0.0); }
+  let v = max(nv0, 1e-3);
+  let s = lv - nl * v;
+  let t = select(s, s / max(nl, v), s > 0.0);
+  let a = 1.0 / (1.0 + 0.2877934 * sigma);
+  let single = albedo / PI * a * (1.0 + sigma * t);
+  let cv = 1.0 - v;
+  let ev = a * (1.0 + sigma * cv * (0.0571085289 + cv * (0.491881867 + cv * (-0.332181442 + cv * 0.0714429953))));
+  let cl = 1.0 - nl;
+  let el = a * (1.0 + sigma * cl * (0.0571085289 + cl * (0.491881867 + cl * (-0.332181442 + cl * 0.0714429953))));
+  let avg = a * (1.0 + 0.0724882 * sigma);
+  let multi = albedo * albedo / PI * avg / (1.0 - albedo * (1.0 - avg)) * max(1e-6, 1.0 - ev) * max(1e-6, 1.0 - el) / max(1e-6, 1.0 - avg);
+  return (single + multi) * nl;
+}
+// zakrytí oblohy reliéfem písku (bed_enclosure): (viditelnost oblohy, světlo od osvětlených stěn)
+fn sandEnclosure(xz: vec2f, y: f32, radius: f32) -> vec2f {
+  let L = g.sun_dir.xyz;
+  let flat_ = max(length(L.xz), 1e-4);
+  let toSun = L.xz / flat_;
+  var open = 0.0;
+  var bounce = 0.0;
+  let jit = ign(9.0);
+  for (var i = 0; i < 8; i++) {
+    let a = (f32(i) + jit) * (6.2831853 / 8.0);
+    let d = vec2f(cos(a), sin(a));
+    let nr = radius * 0.30;
+    let q0 = xz + d * nr;
+    let q1 = xz + d * radius;
+    let h0 = th(q0) + sandH(q0) - y;
+    let h1 = th(q1) + sandH(q1) - y;
+    let sl = max(max(h0 / nr, h1 / radius), 0.0);
+    let blocked = sl * sl / (1.0 + sl * sl);
+    open += 1.0 - blocked;
+    let facing = max(-dot(d, toSun), 0.0);
+    bounce += blocked * facing * (flat_ * min(sl, 1.5) / sqrt(1.0 + sl * sl) + L.y);
+  }
+  return vec2f(open / 8.0, bounce / 4.0);
+}
+// zisk kaustik v bodě dna p pod hladinou level (mapa z caustics.wgsl, mimo ni procedurální síť)
+fn causticGain(p: vec3f, depth: f32) -> f32 {
+  let proc = caustics(p.xz);
+  if (surfU.caus.w < 0.5) { return proc; }
+  let q = (p.xz - surfU.caus2.xy * p.y - surfU.caus.xy) / surfU.caus.z;
+  let e = max(abs(q.x), abs(q.y));
+  let inside = 1.0 - smoothstep(0.40, 0.49, e);
+  if (inside <= 0.0) { return proc; }
+  let raw = textureSampleLevel(causTex, laceSamp, q + 0.5, 0.0).x;
+  let gain = mix(1.0, raw, smoothstep(0.0, 0.08, depth) * mix(1.0, 0.35, smoothstep(2.0, 6.0, depth)));
+  return mix(proc, gain, inside);
+}
+
 fn soilAmt0(p: vec3f) -> f32 { return smoothstep(3.0, 7.0, p.y); }
 fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   let tr = terr(p.xz);
@@ -1468,7 +1789,8 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   }
   // čerstvě rozrytý písek ve stopě je vlhčí a tmavší (vlhkost zpod povrchu)
   let dug = clamp(-sd.x * 25.0, 0.0, 1.0) * (1.0 - wet);
-  let sand = mix(sandDry, sandDry * vec3f(0.48, 0.45, 0.42), max(wet, dug * 0.35));
+  let moistK = mix(1.0, 1.8, smoothstep(0.0, 0.6, max(wet, dug * 0.5))) + 1.7 * sat * wet;
+  let sand = sandMoistAlbedo(sandDry, moistK);
   // pokryv půdy podle rozmístěné vegetace (eco::Vegetation::ground_map)
   let gc = textureSampleLevel(groundTex, skySamp, p.xz / g.world.x + 0.5, 0.0);
   // pokryvnost = podíl plochy: skvrny vzniknou prahováním šumu tak, aby zabraly právě daný podíl
@@ -1583,7 +1905,14 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
   if (under) {
     let dpt = waterLevel - p.y;
     let att = exp(-(W_ABS + W_SCA) * dpt / max(L.y, 0.25));
-    sunE *= att * caustics(p.xz);
+    // kaustiky z hladiny promítnuté na dno; pěna nad bodem (kde do vody vstoupil lomený paprsek) stíní
+    var foamAbove = 0.0;
+    if (surfW(p.xz) > 0.0) {
+      let entry = p.xz - surfU.caus2.xy * (p.y - waterLevel);
+      foamAbove = smoothstep(0.17, 0.55, surfAt(entry).y) * surfW(entry);
+    }
+    sunE *= att * causticGain(p, dpt) * (1.0 - 0.8 * foamAbove);
+    ambE *= 1.0 - 0.5 * foamAbove;
     moonE *= att;
     ambE *= exp(-(W_ABS + W_SCA) * dpt * 1.6);
   }
@@ -1594,7 +1923,21 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     let gi = giIrradiance(p + n * 0.04, n, 2) * clamp(0.6 + ao * 0.4, 0.0, 1.0);
     amb = mix(gi, amb, smoothstep(100.0, 160.0, camdN));
   }
-  var col = albedo / PI * (sunE * ndl + moonE + amb);
+  // písek: zakrytí oblohy vlastním reliéfem (stopy, krátery, nory) s barevnými mezi-odrazy a světlo
+  // od osvětlených stěn – důlky zůstanou teplé, ne černé (podle Swash bed_enclosure)
+  let sandW = (1.0 - max(rock, steep)) * (1.0 - grassAmt) * (1.0 - creepAmt) * (1.0 - litterAmt);
+  var glow = 0.0;
+  if (camdN < 25.0 && sandW > 0.05 && sandMoist(p.xz) >= 0.0) {
+    let enc = sandEnclosure(p.xz, p.y + sd.x, 0.26);
+    let k = (1.0 - smoothstep(18.0, 25.0, camdN)) * sandW;
+    amb *= mix(vec3f(1.0), sandMultibounce(enc.x, albedo), k);
+    glow = enc.y * k;
+  }
+  let nvS = max(dot(n, -rd), 0.02);
+  let sigmaS = mix(0.85, 0.35, wet);
+  let difS = sandDiffuse(albedo, sigmaS, ndl, nvS, dot(L, -rd));
+  var col = mix(albedo / PI * ndl, difS, sandW) * sunE + albedo / PI * (moonE + amb);
+  col += albedo * glow * g.sun_e.rgb * cloudShadow(p) / PI * vec3f(0.47, 0.367, 0.26) * vec3f(0.78, 0.60, 0.44) * 2.0 * select(1.0, 0.0, under);
   // lesk mokrého písku a kamene (GGX, F0 = 0.02 vodní film)
   let rough = mix(0.8, 0.18, sat);
   let h = normalize(L - rd);
@@ -1630,14 +1973,17 @@ fn shadeTerrain(p: vec3f, rd: vec3f, waterLevel: f32) -> vec3f {
     let sedCol = vec3f(0.42, 0.36, 0.26) / PI * (sunE * max(L.y, 0.0) * 0.6 + g.sky_amb.rgb);
     var under2 = mix(col * 0.92, sedCol, turb * smoothstep(0.003, 0.04, simT.x) * 0.8);
     var fc = mix(under2, refl, Ff);
-    // pěna na filmu: bubliny unášené proudem, rozpadající se na krajku
-    let bub = fbm2(p.xz * 3.5 + vec2f(tt * 0.12, -tt * 0.08), 4);
-    let fine = noise2(p.xz * 22.0 + tt * 0.3);
-    let lace = smoothstep(0.62 - simT.y * 0.5, 0.75 - simT.y * 0.4, bub * 0.75 + fine * 0.35);
-    let foamA = clamp(simT.y * 1.6 - 0.1, 0.0, 1.0) * mix(lace, 1.0, smoothstep(0.6, 0.95, simT.y));
-    let foamE = sunE * max(L.y, 0.0) + g.sky_amb.rgb;
-    fc = mix(fc, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamA * 0.92);
     col = mix(col, fc, film);
+  }
+  // pěna na filmu a pěna, která zůstala ležet na odtékajícím písku: krajka unášená proudem (Swash)
+  if (swT > 0.0 && simT.y > 0.003 && !under) {
+    let e3 = surfU.window.z;
+    let dsx = (surfAt(p.xz + vec2f(e3, 0.0)).y - surfAt(p.xz - vec2f(e3, 0.0)).y) / e3;
+    let dsz = (surfAt(p.xz + vec2f(0.0, e3)).y - surfAt(p.xz - vec2f(0.0, e3)).y) / e3;
+    let fo = foamLook(p.xz, simT.y * 2.0 * swT, vec2f(dsx, dsz) * 2.0, simT.x, pixelFoot(camdN, max(dot(n, -rd), 0.05)), true);
+    let fw = foamShade(fo, n, sunE + g.moon_e.rgb * max(g.moon_dir.y, 0.0), g.sky_amb.rgb);
+    col = col * (1.0 - fw.w) + fw.rgb;
+    gMove = max(gMove, fw.w * smoothstep(0.05, 0.35, length(torBil(flowTex, p.xz).xy)) * swT);
   }
   return col;
 }
@@ -1703,32 +2049,98 @@ fn reflectColor(p: vec3f, r0: vec3f) -> vec3f {
 fn simSurfH(xz: vec2f) -> f32 {
   return th(xz) + sandH(xz) + surfAt(xz).x;
 }
+// Podíl slunce, který k místu na hladině propustí voda sama (podle Swash water_shade, MIT): čelo vlny
+// vrhá stín na vodu před sebou – při slunci 10° nad obzorem 5,6× delší, než je čelo vysoké.
+fn waterShade(xz: vec2f, level: f32) -> f32 {
+  let L = g.sun_dir.xyz;
+  let across = length(L.xz);
+  if (across < 1e-3 || L.y <= 0.0) { return 1.0; }
+  let dir = L.xz / across;
+  let rise = L.y / across;
+  var block = 0.0;
+  for (var k = 1; k <= 7; k++) {
+    let d = 0.06 * f32(k * k);
+    let q = torBil(flowTex, xz + dir * d).w;
+    block = max(block, smoothstep(0.0, 0.015 + 0.01 * d, q - level - d * rise));
+  }
+  return 1.0 - block;
+}
+// podíl slunečního ozáření (měřeno napříč paprsky), který projde pod hladinu: lom strmě stočí nízké slunce
+fn waterBeam(L: vec3f) -> f32 {
+  let mu = max(L.y, 0.0);
+  let F = 0.02 + 0.98 * pow(1.0 - mu, 5.0);
+  return (1.0 - F) * mu / sqrt(max(1.0 - (1.0 - mu * mu) / (1.333 * 1.333), 0.05));
+}
+// velikost pixelu na povrchu (m) ve vzdálenosti dist pod úhlem cosv
+fn pixelFoot(dist: f32, cosv: f32) -> f32 {
+  return dist * 2.0 * g.cam_pos.w / g.res.y / sqrt(max(cosv, 0.15));
+}
+
 fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
   let w = waterH(p.xz);
   var n = normalize(vec3f(-w.y, 1.0, -w.z));
   // v simulovaném pásmu příboje normála ze skutečné simulované hladiny (čela vln, proudění kolem kamenů)
   let swv = surfW(p.xz) * (1.0 - smoothstep(0.75, 0.95, -th(p.xz)));
   var simS = vec4f(0.0);
+  var flow = vec4f(0.0);
+  var simSlope = vec2f(0.0);
   if (swv > 0.0) {
     simS = surfAt(p.xz);
+    flow = torBil(flowTex, p.xz);
     let e = 0.06;
     let gx = (simSurfH(p.xz + vec2f(e, 0.0)) - simSurfH(p.xz - vec2f(e, 0.0))) / (2.0 * e);
     let gz = (simSurfH(p.xz + vec2f(0.0, e)) - simSurfH(p.xz - vec2f(0.0, e))) / (2.0 * e);
+    simSlope = vec2f(gx, gz);
     n = normalize(mix(n, normalize(vec3f(-gx, 1.0, -gz) + vec3f(-w.y, 0.0, -w.z) * 0.15), swv));
   }
   let nWave = n;
   let tt = g.world.z;
   let fade = exp(-dist * 0.012);
+  // Krátké vlnky jedou na delší vlně: na stoupajícím čele se zhušťují, za hřebenem vyhlazují
+  // (hydrodynamická modulace, ~10 % energie vlnek na 0,01 sklonu; podle Swash surface_at).
+  let depthHere = max(w.x - th(p.xz), 0.0);
+  let rising = flow.z / sqrt(9.81 * max(depthHere, 0.05));
+  let bore = smoothstep(0.1, 0.2, length(simSlope));
+  let rippleMod = 1.0 + 5.0 * clamp(rising, -0.1, 0.1) * (1.0 - bore) * smoothstep(0.35, 0.9, depthHere) * swv;
   let m1 = vec2f(noise2(p.xz * 1.7 + vec2f(tt * 0.9, tt * 0.4)), noise2(p.xz * 1.7 + vec2f(-tt * 0.5, tt * 0.8) + 9.0)) - 0.5;
   let m2 = vec2f(noise2(p.xz * 5.3 + vec2f(tt * 1.4, 0.0)), noise2(p.xz * 5.3 + vec2f(0.0, tt * 1.3) + 4.0)) - 0.5;
-  n = normalize(n + vec3f(m1.x + m2.x * 0.5, 0.0, m1.y + m2.y * 0.5) * (0.12 + g.weather.x * 0.012) * fade);
+  n = normalize(n + vec3f(m1.x + m2.x * 0.5, 0.0, m1.y + m2.y * 0.5) * (0.12 + g.weather.x * 0.012) * fade * rippleMod);
   if (dot(n, -rd) < 0.02) { n = normalize(n + (-rd) * 0.1); }
   // Fresnel z vlnové normály (jemný šumový detail by dělal tečkované mísení odrazu a dna)
   let cosi = clamp(dot(-rd, normalize(mix(nWave, n, 0.25))), 0.0, 1.0);
   let F = 0.02 + 0.98 * pow(1.0 - cosi, 5.0);
   let refl = reflectColor(p + n * 0.03, reflect(rd, n));
+  let L = g.sun_dir.xyz;
 
-  // lom: pohled na dno přes vodní sloupec (Beer-Lambert + rozptyl)
+  // vlastní stín vody: čelo vlny zastíní slunce vodě před sebou (dno pod ním dál vidí oblohu)
+  var shade = 1.0;
+  if (swv > 0.0 && dist < 80.0) { shade = mix(1.0, waterShade(p.xz, w.x), swv); }
+  let shadeGround = mix(0.37, 1.0, shade);
+
+  // pěna (Swash foam.wgsl): hustota ze simulace porovnaná s krajkou unášenou proudem; mimo okno
+  // simulace hustota z analytického příboje a klidný vzor
+  let thin = w.x - th(p.xz);
+  let along = dot(p.xz, vec2f(0.6, 0.8)) * 0.05;
+  let swash = 0.18 + 0.14 * sin(tt * 0.55 + along * 6.0 + noise2(p.xz * 0.05) * 4.0);
+  let front = smoothstep(0.06, 0.0, abs(thin - swash * 0.35)) * smoothstep(0.0, 0.02, thin);
+  let behind = smoothstep(swash * 0.4, 0.0, thin) * 0.5;
+  let crest = smoothstep(0.55, 0.9, w.w);
+  let procD = clamp(front * 1.3 + behind + crest * 1.2, 0.0, 2.0);
+  var density = procD;
+  var densSlope = vec2f(0.0);
+  if (swv > 0.0) {
+    let e = surfU.window.z;
+    let simD = simS.y * 2.0;
+    let dsx = (surfAt(p.xz + vec2f(e, 0.0)).y - surfAt(p.xz - vec2f(e, 0.0)).y) / e;
+    let dsz = (surfAt(p.xz + vec2f(0.0, e)).y - surfAt(p.xz - vec2f(0.0, e)).y) / e;
+    density = mix(procD, max(simD, crest * 1.2 * smoothstep(0.6, 0.9, -th(p.xz))), swv);
+    densSlope = vec2f(dsx, dsz) * swv;
+  }
+  let px = pixelFoot(dist, cosi);
+  let fo = foamLook(p.xz, density, densSlope, thin, px, swv > 0.01);
+  let foamCov = clamp(fo.white + fo.film, 0.0, 1.0);
+
+  // lom: pohled na dno přes vodní sloupec
   let rr = refract(rd, n, 1.0 / 1.333);
   let tb = traceTerrain(p, rr, 70.0);
   var floorc = vec3f(0.0);
@@ -1748,44 +2160,30 @@ fn shadeWater(p: vec3f, rd: vec3f, dist: f32) -> vec3f {
       floorc = shadeTerrain(vec3f(p.x, th(p.xz), p.z), rr, w.x);
     }
   }
-  let ext = W_ABS + W_SCA;
-  let trans = exp(-ext * path);
-  let L = g.sun_dir.xyz;
-  let inLight = (g.sun_e.rgb * 0.08 + g.moon_e.rgb * 0.08 + g.sky_amb.rgb / PI) * exp(-ext * 1.5);
-  var inscat = inLight * (W_SCA / ext) * (1.0 - trans);
-  var refr = floorc * trans + inscat;
-  // zvířený písek v příboji: voda zakalená, pískově hnědá (rozptyl na zrnech)
-  if (swv > 0.0) {
-    let turb = clamp(simS.w * 1.5 + simS.y * 0.3, 0.0, 1.0) * swv;
-    let sedT = exp(-path * 10.0 * turb);
-    let sedCol = vec3f(0.42, 0.36, 0.26) / PI * (g.sun_e.rgb * max(L.y, 0.0) * 0.6 + g.sky_amb.rgb);
-    refr = mix(sedCol, refr, sedT);
-  }
+  floorc *= shadeGround;
+  // Absorpce a jednonásobný rozptyl (podle Swash water.wgsl): světlo, které rozptyl vrací, samo
+  // slábne cestou dolů; zvířený písek a bubliny přidávají rozptyl a barví vodu do písková.
+  let murk = clamp(simS.w * 1.5, 0.0, 1.0) * swv * 6.0;
+  let bubbles = clamp(simS.y, 0.0, 1.0) * swv * 0.8;
+  let scat = W_SCA + murk * vec3f(0.9, 0.75, 0.55) + bubbles;
+  let sigma = W_ABS + scat;
+  let trans = exp(-sigma * path);
+  let down = W_ABS * 1.15 + 0.25 * scat;
+  let cc = sigma + down * max(-rr.y, 0.05) * 1.35;
+  let tint = mix(vec3f(1.0), vec3f(0.62, 0.5, 0.34) * 1.6, clamp(murk / (murk + 0.2), 0.0, 1.0));
+  // čelo vlny odvrácené od nízkého slunce nedostane slunce skrz sebe: leží ve vlastním modrém stínu
+  let facing = dot(nWave, L);
+  let sunIn = (g.sun_e.rgb * cloudShadow(p) * shade * smoothstep(-0.05, 0.12, facing) * waterBeam(L) + g.moon_e.rgb * 0.08) * 0.085;
+  let source = (sunIn + g.sky_amb.rgb / PI * 0.24) * tint;
+  let volume = scat * source * (1.0 - exp(-cc * path)) / cc;
+  let refr = floorc * trans + volume;
   var col = mix(refr, refl, F);
 
-  // pěna: čelo dobíhající vlny (swash) jako čára rovnoběžná se břehem, za ní řídnoucí krajka
-  // bublin; hřebeny příboje podle strmosti vln (w.w)
-  let thin = w.x - th(p.xz);
-  let along = dot(p.xz, vec2f(0.6, 0.8)) * 0.05;
-  let swash = 0.18 + 0.14 * sin(tt * 0.55 + along * 6.0 + noise2(p.xz * 0.05) * 4.0);
-  let front = smoothstep(0.06, 0.0, abs(thin - swash * 0.35)) * smoothstep(0.0, 0.02, thin);
-  let bub = fbm2(p.xz * 3.5 + vec2f(tt * 0.12, -tt * 0.08), 4);
-  let fine = noise2(p.xz * 22.0 + tt * 0.3);
-  let lace = smoothstep(0.45, 0.62, bub * 0.8 + fine * 0.3);
-  let behind = smoothstep(swash * 0.4, 0.0, thin) * lace * 0.8;
-  // bílé hřebeny jen tam, kde se vlna opravdu láme (vysoká strmost)
-  let crest = smoothstep(0.55, 0.9, w.w) * smoothstep(0.5, 0.7, bub + fine * 0.2);
-  var foamAmt = clamp(front * (0.6 + 0.4 * lace) + behind + crest * 0.8, 0.0, 1.0) * 0.92;
-  if (swv > 0.0) {
-    // simulovaná pěna: hustá na čele vlny, za ní se trhá na krajku a pruhy unášené proudem
-    let fs = simS.y;
-    let lace2 = smoothstep(0.62 - fs * 0.5, 0.75 - fs * 0.4, bub * 0.75 + fine * 0.35);
-    let simFoam = clamp(fs * 2.2, 0.0, 1.0) * mix(lace2, 1.0, smoothstep(0.5, 0.9, fs));
-    foamAmt = mix(foamAmt, max(simFoam, crest * 0.8 * smoothstep(0.6, 0.9, -th(p.xz))), swv);
-  }
-  let sh = cloudShadow(p);
-  let foamE = g.sun_e.rgb * max(L.y, 0.0) * sh + g.sky_amb.rgb + g.moon_e.rgb * max(g.moon_dir.y, 0.0);
-  col = mix(col, vec3f(0.85, 0.86, 0.86) / PI * foamE, foamAmt);
+  let sh = cloudShadow(p) * shade;
+  let sunE = g.sun_e.rgb * sh + g.moon_e.rgb * max(g.moon_dir.y, 0.0);
+  let fw = foamShade(fo, nWave, sunE, g.sky_amb.rgb);
+  col = col * (1.0 - fw.w) + fw.rgb;
+  gMove = max(gMove, fw.w * smoothstep(0.05, 0.35, length(flow.xy)) * swv);
   return col;
 }
 
@@ -1887,5 +2285,6 @@ fn fs(in: VSOut) -> @location(0) vec4f {
   }
   // ochrana HDR bufferu (fp16): žádné NaN, záporné ani nekonečné hodnoty
   if (any(col != col)) { col = vec3f(0.0); }
-  return vec4f(clamp(col, vec3f(0.0), vec3f(60000.0)), min(dist, FAR));
+  // záporná vzdálenost = pohyblivá pěna (TAA použije kratší historii)
+  return vec4f(clamp(col, vec3f(0.0), vec3f(60000.0)), min(dist, FAR) * select(1.0, -1.0, gMove > 0.25));
 }

@@ -13,6 +13,7 @@ mod sandgpu;
 mod simtimer;
 mod surf;
 mod watergpu;
+mod foamgpu;
 mod body;
 mod eco;
 mod felling;
@@ -226,7 +227,7 @@ fn headless(args: &Args) {
         w.surf.step(&w.terrain, pos);
         log::info!("prilboj: aktivni {}, pisek: {} razitek", w.surf.active, w.sand.stamps.len());
         for k in 0..360 {
-            r.step_water(&mut w.surf, &w.sand, 88.0 + k as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0);
+            r.step_water(&mut w.surf, &w.sand, 88.0 + k as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0, w.sky.sun_dir, w.weather.wind);
             r.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
             if k % 60 == 0 {
                 let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
@@ -281,7 +282,7 @@ fn headless(args: &Args) {
         {
             let w = &mut world;
             w.surf.step(&w.terrain, pos);
-            r.step_water(&mut w.surf, &w.sand, 100.0 + i as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0);
+            r.step_water(&mut w.surf, &w.sand, 100.0 + i as f32 / 30.0, w.weather.wave_amp, 1.0 / 30.0, w.sky.sun_dir, w.weather.wind);
             let sun_y = w.sky.sun_dir.y;
             r.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, 1.0 / 30.0);
         }
@@ -574,7 +575,7 @@ impl App {
         {
             let w = &mut self.world;
             let sun_y = w.sky.sun_dir.y;
-            g.renderer.step_water(&mut w.surf, &w.sand, self.time_s, w.weather.wave_amp, dt);
+            g.renderer.step_water(&mut w.surf, &w.sand, self.time_s, w.weather.wave_amp, dt, w.sky.sun_dir, w.weather.wind);
             g.renderer.step_sand(&mut w.sand, &w.surf, &w.terrain, &w.weather, sun_y, dt);
         }
         for f in self.felling.falling.iter_mut() {

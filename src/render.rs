@@ -93,6 +93,7 @@ pub struct Renderer {
     scene_l1: wgpu::BindGroupLayout,
     pub sand_gpu: crate::sandgpu::SandGpu,
     pub water_gpu: crate::watergpu::WaterGpu,
+    foam: crate::foamgpu::FoamTex,
     _bed_out: wgpu::Texture,
     sand_u: wgpu::Buffer,
     _surf_tex: wgpu::Texture,
@@ -345,6 +346,11 @@ impl Renderer {
                 tex(5, false),
                 tex(6, false),
                 unif(7),
+                tex(8, false),
+                tex(9, false),
+                tex(10, true),
+                samp(11, wgpu::SamplerBindingType::Filtering),
+                tex(12, true),
             ],
         });
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -539,7 +545,7 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         let surf_view = surf_tex.create_view(&Default::default());
-        let surf_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("prilboj u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let surf_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("prilboj u"), size: std::mem::size_of::<crate::watergpu::SceneSurfU>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // písek: fyzikální simulace na GPU (src/sandgpu.rs)
         let bed_out = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("zmeny dna"),
@@ -559,6 +565,8 @@ impl Renderer {
         let mut sand_gpu = sand_gpu;
         sand_gpu.timer = crate::simtimer::SimTimer::new(&device, &queue);
         water_gpu.timer = crate::simtimer::SimTimer::new(&device, &queue);
+        // pěna: pečená krajka (Swash, MIT) – jednou při startu
+        let foam = crate::foamgpu::bake(&device, &queue, 1024);
         let sand_u = device.create_buffer(&wgpu::BufferDescriptor { label: Some("pisek u"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         // pro průchod vegetace: skupina 1 s náhradní texturou místo vegTex (do té se právě kreslí)
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
@@ -585,6 +593,11 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&sand_gpu.view_a) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&surf_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: surf_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&water_gpu.drift_view) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&water_gpu.flow_view) },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&foam.view) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&foam.sampler) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&water_gpu.caus_view) },
             ],
         });
         let timer = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
@@ -649,6 +662,7 @@ impl Renderer {
             scene_l1,
             sand_gpu,
             water_gpu,
+            foam,
             _bed_out: bed_out,
             sand_u,
             _surf_tex: surf_tex,
@@ -704,6 +718,11 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sand_gpu.view_a) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.surf_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: self.surf_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.water_gpu.drift_view) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.water_gpu.flow_view) },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.foam.view) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.foam.sampler) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.water_gpu.caus_view) },
             ],
         });
         let hdr = mk("hdr");
@@ -845,9 +864,11 @@ impl Renderer {
     }
 
     /// krok simulace vody u hráče (GPU) a okno pro scénu
-    pub fn step_water(&mut self, surf: &mut crate::surf::Surf, sand: &crate::sand::Sand, t: f32, amp: f32, dt: f32) {
-        self.queue.write_buffer(&self.surf_u, 0, bytemuck::bytes_of(&surf.uniform()));
-        self.water_gpu.step(&self.device, &self.queue, surf, sand.uniform().window, t, amp, dt);
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_water(&mut self, surf: &mut crate::surf::Surf, sand: &crate::sand::Sand, t: f32, amp: f32, dt: f32, sun: glam::Vec3, wind: f32) {
+        let ripple = (0.35 + wind * 0.09).clamp(0.2, 1.6);
+        self.water_gpu.step(&self.device, &self.queue, surf, sand.uniform().window, t, amp, dt, sun.to_array(), ripple);
+        self.queue.write_buffer(&self.surf_u, 0, bytemuck::bytes_of(&self.water_gpu.scene_uniform(surf)));
     }
 
     /// krok fyzikální simulace písku na GPU a okno písku pro scénu
@@ -913,6 +934,7 @@ impl Renderer {
         self.queue.write_buffer(&self.stone_buf, 0, bytemuck::cast_slice(&world.stones.gpu_data()));
         let cur = (self.frame % 2) as usize;
         let mut enc = self.device.create_command_encoder(&Default::default());
+        self.water_gpu.caustics(&mut enc);
         use std::sync::atomic::Ordering;
         let timing = self.timer.as_ref().filter(|t| t.state.load(Ordering::Acquire) == 0);
         let pass = |enc: &mut wgpu::CommandEncoder,
