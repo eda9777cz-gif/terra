@@ -742,7 +742,35 @@ impl ApplicationHandler for App {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
+        // načítání trvá (růst stromů, pečení pěny, překlad shaderů): hned ukázat tmavou obrazovku
+        // s titulkem, ať okno není bílé
+        window.set_title("Terra – načítání… (průběh v konzoli a v terra.log)");
+        if let wgpu::CurrentSurfaceTexture::Success(fr) | wgpu::CurrentSurfaceTexture::Suboptimal(fr) = surface.get_current_texture() {
+            let v = fr.texture.create_view(&Default::default());
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let _p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &v,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.02, g: 0.03, b: 0.04, a: 1.0 }), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            queue.submit([enc.finish()]);
+            queue.present(fr);
+        }
+        let t0 = std::time::Instant::now();
+        log::info!("nacitani: priprava GPU (rostliny, pena, shadery)...");
         let renderer = Renderer::new(device, queue, format, &self.world);
+        log::info!("nacitani: hotovo za {:.1} s", t0.elapsed().as_secs_f32());
+        window.set_title("Terra F0");
         self.gfx = Some(Gfx { window, surface, config, renderer });
         self.grab(true);
     }
@@ -811,7 +839,38 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
+    // Windows: přednostně Vulkan (DX12 překládá velké shadery přes FXC/DXC velmi dlouho); lze přepsat
+    // proměnnou WGPU_BACKEND=dx12
+    #[cfg(windows)]
+    if std::env::var("WGPU_BACKEND").is_err() {
+        unsafe { std::env::set_var("WGPU_BACKEND", "vulkan") };
+    }
+    // log do konzole i do souboru terra.log (uživatel ho může poslat při potížích)
+    struct Tee(Option<std::fs::File>);
+    impl std::io::Write for Tee {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            let _ = std::io::stderr().write_all(b);
+            if let Some(f) = &mut self.0 {
+                let _ = f.write_all(b);
+            }
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if let Some(f) = &mut self.0 {
+                let _ = f.flush();
+            }
+            std::io::stderr().flush()
+        }
+    }
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn"))
+        .target(env_logger::Target::Pipe(Box::new(Tee(std::fs::File::create("terra.log").ok()))))
+        .init();
+    // pád: zapsat do logu (okno se jinak jen zavře nebo zamrzne)
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("PAD: {info}");
+        prev(info);
+    }));
     let args = parse_args();
     if let Some(path) = &args.wav {
         let world = World::new(args.seed, args.tod, args.weather);
